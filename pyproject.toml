@@ -1,0 +1,21 @@
+[project]
+name = "tpms"
+version = "0.1.0"
+description = "TPMS lattice generator with NURBS B-rep STEP export for CAD"
+requires-python = ">=3.10"
+dependencies = [
+    "numpy>=1.24",
+    "scipy>=1.10",
+    "scikit-image>=0.21",
+    "click>=8.0",
+]
+
+[project.scripts]
+tpms = "tpms.cli:cli"
+
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.backends._legacy:_Backend"
+
+[tool.pytest.ini_options]
+testpaths = ["tpms/tests"]
