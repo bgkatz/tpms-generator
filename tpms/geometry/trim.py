@@ -4,10 +4,10 @@ Trims the generated lattice to a clean bounding box, producing flat
 faces at the boundaries.
 """
 
-from OCP.gp import gp_Pnt
-from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
-from OCP.BRepAlgoAPI import BRepAlgoAPI_Common
-from OCP.TopoDS import TopoDS_Shape
+from OCC.Core.gp import gp_Pnt
+from OCC.Core.BRepPrimAPI import BRepPrimAPI_MakeBox
+from OCC.Core.BRepAlgoAPI import BRepAlgoAPI_Common
+from OCC.Core.TopoDS import TopoDS_Shape
 
 
 def trim_to_box(

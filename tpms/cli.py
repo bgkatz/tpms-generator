@@ -4,7 +4,6 @@ import sys
 import time
 
 import click
-import numpy as np
 
 from tpms.surfaces.registry import get_surface, list_surfaces as _list_surfaces
 
@@ -48,8 +47,17 @@ def list_surfaces_cmd():
     "--sew/--no-sew", default=True, show_default=True,
     help="Sew lattice tiles together (disable for faster export).",
 )
+@click.option(
+    "--axes", default="zxy", show_default=True,
+    help="Height-field axes to use (e.g. 'z', 'zx', 'zxy').",
+)
+@click.option("--max-rects", default=0, show_default=True,
+              help="Limit rects per sheet (0=unlimited, for debugging).")
+@click.option("--no-gapfill", is_flag=True, default=False,
+              help="Skip gap-fill patches (for debugging).")
 def generate(surface_type, output, cell_size, cells, mode, thickness,
-             slices, tolerance, grid_res, adaptive, sew):
+             slices, tolerance, grid_res, adaptive, sew, axes,
+             max_rects, no_gapfill):
     """Generate a TPMS lattice and export as STEP.
 
     SURFACE_TYPE is the name of the TPMS (e.g. gyroid, schwarz-p).
@@ -75,8 +83,7 @@ def generate(surface_type, output, cell_size, cells, mode, thickness,
 
     # Import OCC-dependent modules only when needed (fail fast with clear message)
     try:
-        from tpms.fitting.loft import build_all_surface_shells
-        from tpms.fitting.adaptive import uniform_slices, adaptive_slices
+        from tpms.fitting.patch_fit import build_surface_patches
         from tpms.geometry.symmetry import sew_shapes, make_compound, build_lattice
         from tpms.geometry.thicken import (
             estimate_offset_parameter,
@@ -86,7 +93,7 @@ def generate(surface_type, output, cell_size, cells, mode, thickness,
         from tpms.export.step import write_step
     except ImportError as e:
         click.echo(
-            f"Error: Could not import pythonocc (OCP). "
+            f"Error: Could not import pythonocc (OCC.Core). "
             f"Install via: conda install -c conda-forge pythonocc-core\n"
             f"Details: {e}",
             err=True,
@@ -99,31 +106,25 @@ def generate(surface_type, output, cell_size, cells, mode, thickness,
     # Scale factor: map from implicit function domain [0, 2*pi] to [0, cell_size]
     scale = cell_size / period
 
-    # Generate slice z-values
-    click.echo("Generating cross-section slices...")
-    if adaptive:
-        z_values = adaptive_slices(surface, slices, domain=domain)
-    else:
-        z_values = uniform_slices(slices, domain=domain)
+    axes_tuple = tuple(axes)
+    click.echo(f"Axes:      {', '.join(axes_tuple)}")
 
     if mode == "sheet":
-        click.echo("Building sheet surface...")
-        shells = build_all_surface_shells(
-            surface, z_values,
-            grid_res=grid_res, tolerance=tolerance / scale,
-            domain=domain,
+        click.echo("Building sheet surface (patch fitting)...")
+        unit_cell = build_surface_patches(
+            surface, n_sample=slices, n_scan=grid_res,
+            offset=0.0, domain=domain,
+            tolerance=tolerance / scale,
+            axes=axes_tuple,
+            max_rects=max_rects,
+            gap_fill=not no_gapfill,
         )
 
-        if not shells:
+        if unit_cell.IsNull():
             click.echo("Error: No surfaces could be constructed.", err=True)
             sys.exit(1)
 
-        if len(shells) == 1:
-            unit_cell = shells[0]
-        else:
-            unit_cell = sew_shapes(shells, tolerance=tolerance / scale * 10)
-
-        click.echo(f"  Built {len(shells)} shell(s) for unit cell.")
+        click.echo("  Built surface patches for unit cell.")
 
     else:  # solid mode
         click.echo("Building solid body (dual isosurface)...")
@@ -131,9 +132,10 @@ def generate(surface_type, output, cell_size, cells, mode, thickness,
         click.echo(f"  Offset parameter: {offset_param:.4f}")
 
         unit_cell = build_solid_dual_isosurface(
-            surface, z_values,
+            surface,
             thickness_offset=offset_param,
-            grid_res=grid_res, tolerance=tolerance / scale,
+            n_sample=slices, n_scan=grid_res,
+            tolerance=tolerance / scale,
             domain=domain,
         )
         if unit_cell is None:
@@ -142,8 +144,8 @@ def generate(surface_type, output, cell_size, cells, mode, thickness,
 
     # Scale unit cell to physical dimensions
     click.echo("Scaling to physical dimensions...")
-    from OCP.gp import gp_Trsf, gp_Pnt
-    from OCP.BRepBuilderAPI import BRepBuilderAPI_Transform
+    from OCC.Core.gp import gp_Trsf, gp_Pnt
+    from OCC.Core.BRepBuilderAPI import BRepBuilderAPI_Transform
 
     trsf = gp_Trsf()
     trsf.SetScale(gp_Pnt(0, 0, 0), scale)
@@ -169,6 +171,74 @@ def generate(surface_type, output, cell_size, cells, mode, thickness,
     # Export
     click.echo(f"Exporting STEP to {output}...")
     write_step(lattice, output)
+
+    elapsed = time.time() - t0
+    click.echo(f"\nDone in {elapsed:.1f}s.")
+
+
+@cli.command("generate-mesh")
+@click.argument("surface_type")
+@click.option("-o", "--output", required=True, help="Output OBJ file path.")
+@click.option("--grid-res", default=50, show_default=True, help="Grid resolution (cells per axis per unit cell).")
+@click.option("--offset", default=0.0, show_default=True, help="Isosurface offset value.")
+@click.option("--cell-size", default=10.0, show_default=True, help="Unit cell size in mm.")
+@click.option(
+    "--cells", nargs=3, type=int, default=(1, 1, 1), show_default=True,
+    help="Number of unit cells along X Y Z.",
+)
+@click.option("--thickness", default=0.0, show_default=True,
+              help="Shell thickness in mm (0 = zero-thickness surface).")
+def generate_mesh(surface_type, output, grid_res, offset, cell_size, cells, thickness):
+    """Generate a TPMS quad mesh via dual contouring and export as OBJ.
+
+    SURFACE_TYPE is the name of the TPMS (e.g. gyroid, schwarz-p).
+    """
+    t0 = time.time()
+
+    try:
+        surface = get_surface(surface_type)
+    except ValueError as e:
+        click.echo(f"Error: {e}", err=True)
+        sys.exit(1)
+
+    from tpms.meshing.dual_contour import dual_contour
+    from tpms.export.obj import write_obj
+
+    period = surface.period
+    scale = cell_size / period
+
+    # Convert thickness from mm to domain spatial units (radians)
+    thickness_domain = thickness * period / cell_size if thickness > 0 else 0.0
+
+    click.echo(f"Surface:   {surface.name} ({surface.description})")
+    click.echo(f"Grid:      {grid_res} cells per axis per unit cell")
+    click.echo(f"Cell size: {cell_size} mm")
+    click.echo(f"Cells:     {cells[0]} x {cells[1]} x {cells[2]}")
+    click.echo(f"Offset:    {offset}")
+    if thickness > 0:
+        click.echo(f"Thickness: {thickness} mm (domain: {thickness_domain:.4f})")
+    click.echo()
+
+    click.echo("Running dual contouring...")
+    vertices, quads = dual_contour(
+        surface, grid_res=grid_res,
+        domain_min=0.0, domain_max=period,
+        offset=offset,
+        thickness=thickness_domain,
+        cells=cells,
+    )
+
+    click.echo(f"  {len(vertices)} vertices, {len(quads)} quads")
+
+    if len(vertices) == 0:
+        click.echo("Error: No surface found.", err=True)
+        sys.exit(1)
+
+    # Scale from radians to mm
+    vertices_mm = vertices * scale
+
+    click.echo(f"Exporting OBJ to {output}...")
+    write_obj(vertices_mm, quads, output)
 
     elapsed = time.time() - t0
     click.echo(f"\nDone in {elapsed:.1f}s.")

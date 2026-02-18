@@ -12,14 +12,15 @@ the cell size and the gradient magnitude.
 
 import numpy as np
 
-from OCP.BRepBuilderAPI import BRepBuilderAPI_Sewing, BRepBuilderAPI_MakeSolid
-from OCP.TopoDS import TopoDS_Shape, TopoDS_Shell
-from OCP.TopAbs import TopAbs_SHELL
-from OCP.TopExp import TopExp_Explorer
-from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeShell
+from OCC.Core.BRepBuilderAPI import BRepBuilderAPI_Sewing, BRepBuilderAPI_MakeSolid
+from OCC.Core.BRepAlgoAPI import BRepAlgoAPI_Fuse
+from OCC.Core.TopoDS import TopoDS_Shape, TopoDS_Shell
+from OCC.Core.TopAbs import TopAbs_SHELL
+from OCC.Core.TopExp import TopExp_Explorer
+from OCC.Core.BRepBuilderAPI import BRepBuilderAPI_MakeShell
 
 from tpms.surfaces.base import TPMSSurface
-from tpms.fitting.loft import build_all_surface_shells
+from tpms.fitting.patch_fit import build_surface_patches
 
 
 def estimate_offset_parameter(
@@ -72,30 +73,31 @@ def estimate_offset_parameter(
 
 def build_solid_dual_isosurface(
     surface: TPMSSurface,
-    z_values: np.ndarray,
     thickness_offset: float,
-    grid_res: int = 200,
+    n_sample: int = 30,
+    n_scan: int = 200,
     tolerance: float = 0.001,
     domain: tuple[float, float] = (0.0, 2 * np.pi),
     sew_tolerance: float = 0.01,
 ) -> TopoDS_Shape | None:
     """Build a solid body using dual isosurface approach.
 
-    Fits f=+t and f=-t independently, then sews them together.
+    Fits f=+t and f=-t independently using B-spline patch fitting,
+    then sews them together.
 
     Parameters
     ----------
     surface : TPMSSurface
-    z_values : array
-        Z-values for cross-section slicing.
     thickness_offset : float
         The offset 't' in implicit function units.
-    grid_res : int
-        Grid resolution for contour extraction.
+    n_sample : int
+        Grid resolution per axis for surface sampling.
+    n_scan : int
+        1D root scanning resolution.
     tolerance : float
         B-spline fitting tolerance.
     domain : (float, float)
-        xy-domain for contour extraction.
+        Domain extent for all axes.
     sew_tolerance : float
         Tolerance for sewing inner/outer shells.
 
@@ -104,41 +106,67 @@ def build_solid_dual_isosurface(
     TopoDS_Shape or None
         A solid body, or None if construction fails.
     """
-    # Build outer shell (f = +t)
-    outer_shells = build_all_surface_shells(
-        surface, z_values, offset=+thickness_offset,
-        grid_res=grid_res, tolerance=tolerance, domain=domain,
+    # Build outer surface (f = +t)
+    outer = build_surface_patches(
+        surface, n_sample=n_sample, n_scan=n_scan,
+        offset=+thickness_offset,
+        domain=domain, tolerance=tolerance,
+        sew_tolerance=sew_tolerance,
     )
 
-    # Build inner shell (f = -t)
-    inner_shells = build_all_surface_shells(
-        surface, z_values, offset=-thickness_offset,
-        grid_res=grid_res, tolerance=tolerance, domain=domain,
+    # Build inner surface (f = -t)
+    inner = build_surface_patches(
+        surface, n_sample=n_sample, n_scan=n_scan,
+        offset=-thickness_offset,
+        domain=domain, tolerance=tolerance,
+        sew_tolerance=sew_tolerance,
     )
 
-    if not outer_shells and not inner_shells:
+    if outer.IsNull() and inner.IsNull():
         return None
 
-    # Sew inner and outer shells together
-    sewer = BRepBuilderAPI_Sewing(sew_tolerance)
-    for shell in outer_shells:
-        sewer.Add(shell)
-    for shell in inner_shells:
-        sewer.Add(shell)
-    sewer.Perform()
-    sewn = sewer.SewedShape()
+    # Fuse inner and outer shells together
+    if outer.IsNull():
+        combined = inner
+    elif inner.IsNull():
+        combined = outer
+    else:
+        try:
+            fuser = BRepAlgoAPI_Fuse(outer, inner)
+            if fuser.IsDone():
+                # Cleanup: merge same-domain faces
+                try:
+                    from OCC.Core.ShapeUpgrade import ShapeUpgrade_UnifySameDomain
+                    unifier = ShapeUpgrade_UnifySameDomain(
+                        fuser.Shape(), True, True, True)
+                    unifier.Build()
+                    combined = unifier.Shape()
+                except Exception:
+                    combined = fuser.Shape()
+            else:
+                combined = None
+        except Exception:
+            combined = None
+
+        # Fallback to sewing if fuse fails
+        if combined is None or combined.IsNull():
+            sewer = BRepBuilderAPI_Sewing(sew_tolerance)
+            sewer.Add(outer)
+            sewer.Add(inner)
+            sewer.Perform()
+            combined = sewer.SewedShape()
+
+    sewn = combined
 
     # Try to make a solid from the sewn shell
     try:
         explorer = TopExp_Explorer(sewn, TopAbs_SHELL)
         if explorer.More():
-            shell = TopoDS_Shell()
-            # The sewn shape may itself be a shell
             maker = BRepBuilderAPI_MakeSolid()
             explorer = TopExp_Explorer(sewn, TopAbs_SHELL)
             while explorer.More():
-                from OCP.TopoDS import TopoDS
-                maker.Add(TopoDS.Shell_s(explorer.Current()))
+                import OCC.Core.TopoDS as topods_mod
+                maker.Add(topods_mod.topods_Shell(explorer.Current()))
                 explorer.Next()
             if maker.IsDone():
                 return maker.Solid()

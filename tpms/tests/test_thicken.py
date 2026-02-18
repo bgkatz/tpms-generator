@@ -3,7 +3,7 @@
 import numpy as np
 import pytest
 
-ocp = pytest.importorskip("OCP")
+ocp = pytest.importorskip("OCC.Core")
 
 from tpms.surfaces.registry import get_surface
 from tpms.geometry.thicken import estimate_offset_parameter, build_solid_dual_isosurface

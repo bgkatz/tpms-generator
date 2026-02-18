@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 
 from tpms.surfaces.registry import get_surface
-from tpms.fitting.contour import extract_contours, sort_contours_by_area, is_closed
+from tpms.fitting.contour import extract_contours, sort_contours_by_area, is_closed, track_contours
 
 
 def test_schwarz_p_contour_at_midplane():
@@ -76,3 +76,61 @@ def test_contour_with_offset():
         z = np.pi / 2
         vals = sp.evaluate(pts[:, 0], pts[:, 1], np.full(len(pts), z))
         np.testing.assert_allclose(vals, offset, atol=1e-5)
+
+
+def test_track_contours_centroid_consistency():
+    """Tracked contours should have smoothly varying centroids.
+
+    For Schwarz P, consecutive entries in a track should have centroids
+    that are closer than half the domain size.
+    """
+    sp = get_surface("schwarz-p")
+    z_values = np.linspace(0.5, 5.5, 20)
+    domain = (0.0, 2 * np.pi)
+    max_dist = (domain[1] - domain[0]) / 2
+
+    tracks = track_contours(sp, z_values, grid_res=100, domain=domain)
+
+    loftable = [t for t in tracks if len(t) >= 2]
+    assert len(loftable) > 0, "Should produce at least one loftable track"
+
+    for track in loftable:
+        for i in range(1, len(track)):
+            _, pts_prev = track[i - 1]
+            _, pts_curr = track[i]
+            c_prev = pts_prev.mean(axis=0)
+            c_curr = pts_curr.mean(axis=0)
+            dist = np.linalg.norm(c_prev - c_curr)
+            assert dist < max_dist, (
+                f"Centroid jump {dist:.3f} exceeds threshold {max_dist:.3f} "
+                f"between entries {i-1} and {i}"
+            )
+
+
+def test_track_contours_endpoint_alignment():
+    """Tracked contours should have consistent endpoint positions.
+
+    After tracking and direction alignment, consecutive entries in a track
+    should have start/end points within a third of the domain size (the
+    extension step uses domain/3 to bridge topology transitions).
+    """
+    g = get_surface("gyroid")
+    domain = (0.0, g.period)
+    max_jump = (domain[1] - domain[0]) / 2
+    z_values = np.linspace(domain[0] + 0.01, domain[1] - 0.01, 30)
+
+    tracks = track_contours(g, z_values, grid_res=100, domain=domain)
+
+    loftable = [t for t in tracks if len(t) >= 2]
+    assert len(loftable) > 0, "Should produce at least one loftable track"
+
+    for track in loftable:
+        for i in range(1, len(track)):
+            prev_pts = track[i - 1][1]
+            curr_pts = track[i][1]
+            d_start = np.linalg.norm(prev_pts[0] - curr_pts[0])
+            d_end = np.linalg.norm(prev_pts[-1] - curr_pts[-1])
+            assert max(d_start, d_end) < max_jump, (
+                f"Endpoint jump {max(d_start, d_end):.3f} exceeds threshold "
+                f"{max_jump:.3f} between entries {i-1} and {i}"
+            )

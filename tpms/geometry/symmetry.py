@@ -7,9 +7,9 @@ N×M×K times for multi-cell lattices.
 
 import numpy as np
 
-from OCP.BRepBuilderAPI import BRepBuilderAPI_Sewing
-from OCP.TopoDS import TopoDS_Shape, TopoDS_Compound
-from OCP.BRep import BRep_Builder
+from OCC.Core.BRepBuilderAPI import BRepBuilderAPI_Sewing
+from OCC.Core.TopoDS import TopoDS_Shape, TopoDS_Compound
+from OCC.Core.BRep import BRep_Builder
 
 from tpms.utils.occ_helpers import mirror_shape, translate_shape
 

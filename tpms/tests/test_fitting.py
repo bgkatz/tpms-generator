@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 
 # Skip all tests if OCP is not installed
-ocp = pytest.importorskip("OCP")
+ocp = pytest.importorskip("OCC.Core")
 
 from tpms.surfaces.registry import get_surface
 from tpms.fitting.curve_fit import fit_bspline_curve, fit_contour_to_wire

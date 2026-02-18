@@ -1,0 +1,65 @@
+numpy 2.4.2 ok
+OCC ok
+Step 1: Building padded 3D grid...
+  Grid: 52^3 = 140608 points, range [-0.063, 6.346]
+Step 2: Running marching cubes...
+  13110 vertices, 25280 triangles
+Step 3: Clipping triangles outside domain...
+  24064 triangles after clipping
+Step 4: Assigning dominant axis...
+  z-dominant: 8099, x-dominant: 7996, y-dominant: 7969
+Step 5: Finding connected components (z-dominant)...
+  28 connected components (before filtering)
+    Component 0: 4016 triangles
+    Component 1: 1518 triangles
+    Component 2: 1516 triangles
+    Component 3: 510 triangles
+    Component 4: 496 triangles
+    Component 5: 6 triangles
+    Component 6: 4 triangles
+    Component 7: 4 triangles
+    Component 8: 4 triangles
+    Component 9: 3 triangles
+    Component 10: 2 triangles
+    Component 11: 2 triangles
+    Component 12: 2 triangles
+    Component 13: 2 triangles
+    Component 14: 1 triangles
+    Component 15: 1 triangles
+    Component 16: 1 triangles
+    Component 17: 1 triangles
+    Component 18: 1 triangles
+    Component 19: 1 triangles
+    Component 20: 1 triangles
+    Component 21: 1 triangles
+    Component 22: 1 triangles
+    Component 23: 1 triangles
+    Component 24: 1 triangles
+    Component 25: 1 triangles
+    Component 26: 1 triangles
+    Component 27: 1 triangles
+  5 components after filtering (>= 50 triangles)
+Step 6: Fitting B-spline surfaces...
+  Component 0: 47/961 NaN filled by nearest
+  Component 0: grid 31x31, u=[0.00,6.28], v=[0.00,6.28]
+  Component 0: face OK
+  Component 1: 138/425 NaN filled by nearest
+  Component 1: grid 25x17, u=[1.26,6.28], v=[0.00,3.35]
+  Component 1: face OK
+  Component 2: 123/408 NaN filled by nearest
+  Component 2: grid 24x17, u=[0.00,4.82], v=[2.93,6.28]
+  Component 2: face OK
+  Component 3: 99/170 NaN filled by nearest
+  Component 3: grid 10x17, u=[4.40,6.28], v=[2.93,6.28]
+  Component 3: face OK
+  Component 4: 84/144 NaN filled by nearest
+  Component 4: grid 9x16, u=[0.00,1.68], v=[0.00,3.14]
+  Component 4: face OK
+
+5 faces created
+Step 7: Sewing and writing STEP...
+Written: test_mesh_z_only.step
+
+Done.
+
+done

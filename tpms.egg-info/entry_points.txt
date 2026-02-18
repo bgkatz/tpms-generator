@@ -1,0 +1,2 @@
+[console_scripts]
+tpms = tpms.cli:cli

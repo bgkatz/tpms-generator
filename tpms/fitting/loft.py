@@ -7,12 +7,94 @@ through all of them.
 
 import numpy as np
 
-from OCP.BRepOffsetAPI import BRepOffsetAPI_ThruSections
-from OCP.TopoDS import TopoDS_Shape, TopoDS_Wire
+from OCC.Core.BRepOffsetAPI import BRepOffsetAPI_ThruSections
+from OCC.Core.TopoDS import TopoDS_Shape, TopoDS_Wire
 
 from tpms.surfaces.base import TPMSSurface
-from tpms.fitting.contour import extract_contours, sort_contours_by_area
-from tpms.fitting.curve_fit import fit_contour_to_wire
+from tpms.fitting.contour import extract_contours, sort_contours_by_area, track_contours
+from tpms.fitting.curve_fit import fit_contour_to_wire, fit_contour_to_wire_3d
+
+
+class _PermutedSurface:
+    """Wrapper that permutes coordinates so existing z-slicing code works for any axis.
+
+    For x-slicing, the "z" axis becomes x, and (u,v) become (y,z).
+    For y-slicing, the "z" axis becomes y, and (u,v) become (x,z).
+    For z-slicing, this is the identity.
+    """
+
+    def __init__(self, surface: TPMSSurface, axis: str):
+        self._surface = surface
+        self._axis = axis
+
+    @property
+    def period(self) -> float:
+        return self._surface.period
+
+    def evaluate(self, x: np.ndarray, y: np.ndarray, z: np.ndarray) -> np.ndarray:
+        if self._axis == 'x':
+            # (u,v,w) → surface(w, u, v)  — u=y_world, v=z_world, w=x_world
+            return self._surface.evaluate(z, x, y)
+        elif self._axis == 'y':
+            # (u,v,w) → surface(u, w, v)  — u=x_world, v=z_world, w=y_world
+            return self._surface.evaluate(x, z, y)
+        else:
+            return self._surface.evaluate(x, y, z)
+
+    def gradient(
+        self, x: np.ndarray, y: np.ndarray, z: np.ndarray
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        if self._axis == 'x':
+            # World gradient at (w, u, v) = (z, x, y)
+            gx_w, gy_w, gz_w = self._surface.gradient(z, x, y)
+            # Permuted gradient: d/du = d/dy_world, d/dv = d/dz_world, d/dw = d/dx_world
+            return gy_w, gz_w, gx_w
+        elif self._axis == 'y':
+            # World gradient at (u, w, v) = (x, z, y)
+            gx_w, gy_w, gz_w = self._surface.gradient(x, z, y)
+            # Permuted gradient: d/du = d/dx_world, d/dv = d/dz_world, d/dw = d/dy_world
+            return gx_w, gz_w, gy_w
+        else:
+            return self._surface.gradient(x, y, z)
+
+
+def _embed_2d_to_3d(
+    pts_2d: np.ndarray, slice_val: float, axis: str,
+) -> np.ndarray:
+    """Map 2D contour points back to 3D world coordinates.
+
+    Parameters
+    ----------
+    pts_2d : (N, 2) array
+        Points in the slicing plane (u, v).
+    slice_val : float
+        The coordinate value along the slice axis.
+    axis : str
+        'x', 'y', or 'z'.
+
+    Returns
+    -------
+    (N, 3) array
+        World (x, y, z) coordinates.
+    """
+    n = len(pts_2d)
+    pts_3d = np.empty((n, 3))
+    if axis == 'x':
+        # u=y, v=z, slice_val=x
+        pts_3d[:, 0] = slice_val
+        pts_3d[:, 1] = pts_2d[:, 0]
+        pts_3d[:, 2] = pts_2d[:, 1]
+    elif axis == 'y':
+        # u=x, v=z, slice_val=y
+        pts_3d[:, 0] = pts_2d[:, 0]
+        pts_3d[:, 1] = slice_val
+        pts_3d[:, 2] = pts_2d[:, 1]
+    else:
+        # u=x, v=y, slice_val=z
+        pts_3d[:, 0] = pts_2d[:, 0]
+        pts_3d[:, 1] = pts_2d[:, 1]
+        pts_3d[:, 2] = slice_val
+    return pts_3d
 
 
 def loft_wires(
@@ -117,32 +199,63 @@ def build_all_surface_shells(
     grid_res: int = 200,
     tolerance: float = 0.001,
     domain: tuple[float, float] = (0.0, 2 * np.pi),
-    max_contours: int = 4,
+    max_contours: int | None = None,
+    slice_axes: tuple[str, ...] = ('z',),
+    min_track_length: int = 4,
 ) -> list[TopoDS_Shape]:
     """Build shells for all topologically distinct contour families.
 
-    Some TPMS slices have multiple disconnected contour loops. This function
-    lofts each family independently.
+    Uses centroid-based contour tracking (Hungarian algorithm) to maintain
+    consistent contour identity across z-slices, instead of relying on
+    area-rank matching which breaks when contour ordering changes.
 
     Parameters
     ----------
-    max_contours : int
-        Maximum number of contour families to loft.
+    max_contours : int or None
+        Maximum number of contour families to loft per axis. None for no limit.
+    slice_axes : tuple of str
+        Axes to slice along. Default ('z',) for z-only slicing.
+        Use ('z', 'x', 'y') for multi-axis coverage at saddle points.
+    min_track_length : int
+        Minimum number of cross-sections in a track to attempt lofting.
 
     Returns
     -------
     list of TopoDS_Shape
-        One shell per contour family.
+        One shell per contour family (across all axes).
     """
     shells = []
-    for idx in range(max_contours):
-        shell = build_surface_shell(
-            surface, z_values, offset=offset,
-            grid_res=grid_res, tolerance=tolerance,
-            domain=domain, contour_index=idx,
-        )
-        if shell is not None:
-            shells.append(shell)
+
+    for axis in slice_axes:
+        if axis == 'z':
+            psurface = surface
         else:
-            break
+            psurface = _PermutedSurface(surface, axis)
+
+        tracks = track_contours(
+            psurface, z_values, offset=offset,
+            grid_res=grid_res, domain=domain,
+        )
+
+        # Sort by length (longest first) and filter
+        loftable = [t for t in tracks if len(t) >= min_track_length]
+        loftable.sort(key=len, reverse=True)
+        if max_contours is not None:
+            loftable = loftable[:max_contours]
+
+        for track in loftable:
+            wires = []
+            for slice_val, pts_2d in track:
+                if axis == 'z':
+                    wire = fit_contour_to_wire(pts_2d, slice_val, tolerance=tolerance)
+                else:
+                    pts_3d = _embed_2d_to_3d(pts_2d, slice_val, axis)
+                    wire = fit_contour_to_wire_3d(pts_3d, tolerance=tolerance)
+                wires.append(wire)
+
+            try:
+                shells.append(loft_wires(wires))
+            except RuntimeError:
+                continue  # skip tracks that fail to loft
+
     return shells

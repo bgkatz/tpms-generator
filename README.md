@@ -103,13 +103,44 @@ python -m tpms generate [OPTIONS] SURFACE_TYPE
 | `--slices` | `30` | Cross-sections per unit cell (higher = smoother) |
 | `--tolerance` | `0.001` | B-spline fitting tolerance in mm |
 | `--grid-res` | `200` | Grid resolution for contour extraction |
+| `--axes` | `zxy` | Height-field axes (e.g. `z`, `zx`, `zxy`) |
 | `--adaptive / --no-adaptive` | `--no-adaptive` | Curvature-adaptive slice spacing |
 | `--sew / --no-sew` | `--sew` | Sew lattice tiles together |
+| `--max-rects` | `0` | Limit rects per sheet (0 = unlimited, debugging) |
+| `--no-gapfill` | off | Skip gap-fill patches (debugging) |
 
 **Tips:**
 - Increase `--slices` and `--grid-res` for smoother surfaces at the cost of generation time.
 - Use `--no-sew` for faster export of large lattices (tiles are grouped but not joined).
 - `--adaptive` concentrates slices near saddle points where the surface curves sharply.
+
+### Generate a quad mesh (OBJ)
+
+The `generate-mesh` command uses dual contouring to produce a quad mesh. It does **not** require pythonocc.
+
+```bash
+# Single unit cell
+python -m tpms generate-mesh gyroid -o gyroid.obj
+
+# 2x2x2 lattice with higher resolution
+python -m tpms generate-mesh gyroid -o gyroid_2x2x2.obj --cells 2 2 2 --grid-res 60
+
+# Thickened watertight shell
+python -m tpms generate-mesh schwarz-p -o schwarz_p_thick.obj --thickness 1.0
+```
+
+```
+python -m tpms generate-mesh [OPTIONS] SURFACE_TYPE
+```
+
+| Option | Default | Description |
+|--------|---------|-------------|
+| `-o, --output` | *(required)* | Output OBJ file path |
+| `--grid-res` | `50` | Grid cells per axis per unit cell |
+| `--offset` | `0.0` | Isosurface offset value |
+| `--cell-size` | `10.0` | Unit cell size in mm |
+| `--cells X Y Z` | `1 1 1` | Number of unit cells along each axis |
+| `--thickness` | `0.0` | Shell thickness in mm (0 = zero-thickness surface) |
 
 ## How It Works
 
@@ -175,16 +206,20 @@ tpms/
 │   ├── thicken.py           # Dual-isosurface solidification
 │   ├── trim.py              # Bounding box trimming
 │   └── validate.py          # BRepCheck_Analyzer wrapper
+├── meshing/
+│   └── dual_contour.py      # Dual contouring -> quad mesh
 ├── export/
-│   └── step.py              # STEP writer (AP214)
+│   ├── step.py              # STEP writer (AP214)
+│   └── obj.py               # OBJ writer (quad mesh)
 ├── utils/
 │   ├── math_utils.py        # Newton refinement, curvature estimation
 │   └── occ_helpers.py       # OCC array/transform conveniences
 └── tests/
     ├── test_surfaces.py     # Implicit functions + gradient validation
     ├── test_contour.py      # Contour extraction
-    ├── test_fitting.py      # B-spline fitting + lofting (requires OCP)
-    ├── test_thicken.py      # Thickening (requires OCP)
+    ├── test_fitting.py      # B-spline fitting + lofting (requires OCC)
+    ├── test_thicken.py      # Thickening (requires OCC)
+    ├── test_dual_contour.py # Dual contouring mesh tests
     └── test_cli.py          # CLI interface
 ```
 

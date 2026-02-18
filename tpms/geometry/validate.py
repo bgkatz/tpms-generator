@@ -1,9 +1,9 @@
 """Geometry validation using BRepCheck_Analyzer."""
 
-from OCP.BRepCheck import BRepCheck_Analyzer
-from OCP.TopExp import TopExp_Explorer
-from OCP.TopAbs import TopAbs_FACE, TopAbs_EDGE, TopAbs_SHELL, TopAbs_SOLID
-from OCP.TopoDS import TopoDS_Shape
+from OCC.Core.BRepCheck import BRepCheck_Analyzer
+from OCC.Core.TopExp import TopExp_Explorer
+from OCC.Core.TopAbs import TopAbs_FACE, TopAbs_EDGE, TopAbs_SHELL, TopAbs_SOLID
+from OCC.Core.TopoDS import TopoDS_Shape
 
 
 def validate_shape(shape: TopoDS_Shape) -> tuple[bool, str]:
