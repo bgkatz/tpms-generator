@@ -142,6 +142,38 @@ python -m tpms generate-mesh [OPTIONS] SURFACE_TYPE
 | `--cells X Y Z` | `1 1 1` | Number of unit cells along each axis |
 | `--thickness` | `0.0` | Shell thickness in mm (0 = zero-thickness surface) |
 
+### Generate a tube (cylindrical lattice)
+
+The `generate-tube` command wraps a TPMS lattice into a cylindrical tube using dual contouring on a cylindrical grid. It does **not** require pythonocc.
+
+```bash
+# Basic gyroid tube: 6 cells around, 1 cell thick wall, 2 cells long
+python -m tpms generate-tube gyroid -o tube.obj --circumference 6 --length 2
+
+# Thicker wall (2 cells radially) with higher resolution
+python -m tpms generate-tube schwarz-p -o tube_thick.obj --wall 2 --grid-res 60
+
+# Thickened watertight shell tube
+python -m tpms generate-tube gyroid -o tube_shell.obj --circumference 8 --thickness 1.0
+```
+
+```
+python -m tpms generate-tube [OPTIONS] SURFACE_TYPE
+```
+
+| Option | Default | Description |
+|--------|---------|-------------|
+| `-o, --output` | *(required)* | Output OBJ file path |
+| `--circumference` | `6` | Unit cells around the tube (theta, periodic) |
+| `--wall` | `1` | Unit cells through the tube wall (radial) |
+| `--length` | `1` | Unit cells along the tube axis (z) |
+| `--grid-res` | `50` | Grid cells per axis per unit cell |
+| `--cell-size` | `10.0` | Unit cell size in mm |
+| `--offset` | `0.0` | Isosurface offset value |
+| `--thickness` | `0.0` | Shell thickness in mm (0 = zero-thickness surface) |
+
+The inner radius is derived from the circumference: `r_inner = circumference * cell_size / (2*pi)`. The theta direction maps to the TPMS x-coordinate, creating a seamless periodic wrap.
+
 ## How It Works
 
 The tool converts implicit TPMS functions to NURBS B-rep geometry through **cross-section lofting**:

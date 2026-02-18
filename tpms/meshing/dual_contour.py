@@ -277,3 +277,290 @@ def dual_contour(surface, grid_res=50, domain_min=0.0, domain_max=None,
         return vertices, np.empty((0, 4), dtype=int)
 
     return vertices, np.array(quads, dtype=int)
+
+
+def dual_contour_tube(surface, grid_res=50, circumference_cells=6,
+                      thickness_cells=1, length_cells=1,
+                      offset=0.0, thickness=0.0):
+    """Dual contouring of a TPMS surface mapped onto a cylindrical tube.
+
+    The TPMS x-coordinate maps to the angular (theta) direction, which wraps
+    periodically to form a seamless tube. The y-coordinate maps to the radial
+    direction, and z maps to the axial direction.
+
+    Parameters
+    ----------
+    surface : TPMSSurface
+        Implicit surface with evaluate(x, y, z) and gradient(x, y, z) methods.
+    grid_res : int
+        Number of grid cells per unit cell per axis.
+    circumference_cells : int
+        Number of unit cells around the circumference (theta, periodic).
+    thickness_cells : int
+        Number of unit cells through the tube wall (radial).
+    length_cells : int
+        Number of unit cells along the tube axis (z).
+    offset : float
+        Isosurface offset (f(x,y,z) = offset).
+    thickness : float
+        Shell thickness in domain spatial units. When > 0, produces a
+        watertight closed shell via max(|f - offset| - iso_offset, box).
+
+    Returns
+    -------
+    vertices : (V, 3) float64 array
+        Vertex positions in Cartesian (x, y, z).
+    quads : (Q, 4) int array
+        Quad faces (0-indexed vertex indices).
+    """
+    period = surface.period
+    N = grid_res
+
+    # Grid dimensions
+    Nc_theta = N * circumference_cells  # periodic: no +1
+    Nc_r = N * thickness_cells
+    Nc_z = N * length_cells
+
+    # Physical / parameter space ranges
+    r_inner = circumference_cells * period / (2 * np.pi)
+    r_outer = r_inner + thickness_cells * period
+    z_max = length_cells * period
+
+    step_r = (r_outer - r_inner) / Nc_r
+    step_theta = 2 * np.pi / Nc_theta
+    step_z = z_max / Nc_z
+
+    if thickness > 0:
+        pad = 2
+        # Pad r and z (not theta — it's periodic)
+        Nc_r_ext = Nc_r + 2 * pad
+        Nc_z_ext = Nc_z + 2 * pad
+        lin_r = np.linspace(r_inner - pad * step_r, r_outer + pad * step_r, Nc_r_ext + 1)
+        lin_theta = np.linspace(0, 2 * np.pi, Nc_theta, endpoint=False)
+        lin_z = np.linspace(-pad * step_z, z_max + pad * step_z, Nc_z_ext + 1)
+    else:
+        Nc_r_ext = Nc_r
+        Nc_z_ext = Nc_z
+        lin_r = np.linspace(r_inner, r_outer, Nc_r_ext + 1)
+        lin_theta = np.linspace(0, 2 * np.pi, Nc_theta, endpoint=False)
+        lin_z = np.linspace(0, z_max, Nc_z_ext + 1)
+
+    # Build 3D grid in (r, theta, z) parameter space
+    # Shape: (Nr+1, Ntheta, Nz+1)
+    R, Theta, Z = np.meshgrid(lin_r, lin_theta, lin_z, indexing='ij')
+
+    # Map to TPMS evaluation coordinates
+    x_tpms = Theta * circumference_cells * period / (2 * np.pi)
+    y_tpms = R - r_inner
+    z_tpms = Z
+
+    # Evaluate implicit function
+    if thickness > 0:
+        iso_offset = _estimate_thickness_offset(
+            surface, thickness / 2, 0.0, period
+        )
+        F_raw = surface.evaluate(x_tpms, y_tpms, z_tpms) - offset
+        F_shell = np.abs(F_raw) - iso_offset
+
+        # Box function: caps tube ends + inner/outer walls (not theta)
+        F_box = np.maximum.reduce([
+            r_inner - R, R - r_outer,
+            -Z, Z - z_max,
+        ])
+
+        F = np.maximum(F_shell, F_box)
+    else:
+        F = surface.evaluate(x_tpms, y_tpms, z_tpms) - offset
+
+    sign = np.sign(F)
+    sign[sign == 0] = 1.0
+
+    # --- Sign-changing edges ---
+    # r-directed edges: between adjacent r nodes (axis 0)
+    sr = sign[:-1, :, :] * sign[1:, :, :]  # (Nc_r_ext, Nc_theta, Nc_z_ext+1)
+    # theta-directed edges: wrap around with roll (axis 1)
+    s_theta = sign * np.roll(sign, -1, axis=1)  # (Nc_r_ext+1, Nc_theta, Nc_z_ext+1)
+    # z-directed edges: between adjacent z nodes (axis 2)
+    sz = sign[:, :, :-1] * sign[:, :, 1:]  # (Nc_r_ext+1, Nc_theta, Nc_z_ext)
+
+    er = np.argwhere(sr < 0)
+    e_theta = np.argwhere(s_theta < 0)
+    ez = np.argwhere(sz < 0)
+
+    # --- Edge intersection points ---
+    # Interpolate in parameter space, then convert to Cartesian
+
+    def _param_to_cartesian(r, theta, z):
+        """Convert (r, theta, z) cylindrical to (x, y, z) Cartesian."""
+        return r * np.cos(theta), r * np.sin(theta), z
+
+    def _edge_points_r(edges):
+        """Intersection points on r-directed edges."""
+        i, j, k = edges[:, 0], edges[:, 1], edges[:, 2]
+        fa = F[i, j, k]
+        fb = F[i + 1, j, k]
+        t = fa / (fa - fb)
+        r_interp = lin_r[i] + t * step_r
+        theta_interp = lin_theta[j]
+        z_interp = lin_z[k]
+        cx, cy, cz = _param_to_cartesian(r_interp, theta_interp, z_interp)
+        return np.column_stack([cx, cy, cz])
+
+    def _edge_points_theta(edges):
+        """Intersection points on theta-directed edges."""
+        i, j, k = edges[:, 0], edges[:, 1], edges[:, 2]
+        fa = F[i, j, k]
+        j_next = (j + 1) % Nc_theta
+        fb = F[i, j_next, k]
+        t = fa / (fa - fb)
+        r_interp = lin_r[i]
+        theta_interp = lin_theta[j] + t * step_theta
+        z_interp = lin_z[k]
+        cx, cy, cz = _param_to_cartesian(r_interp, theta_interp, z_interp)
+        return np.column_stack([cx, cy, cz])
+
+    def _edge_points_z(edges):
+        """Intersection points on z-directed edges."""
+        i, j, k = edges[:, 0], edges[:, 1], edges[:, 2]
+        fa = F[i, j, k]
+        fb = F[i, j, k + 1]
+        t = fa / (fa - fb)
+        r_interp = lin_r[i]
+        theta_interp = lin_theta[j]
+        z_interp = lin_z[k] + t * step_z
+        cx, cy, cz = _param_to_cartesian(r_interp, theta_interp, z_interp)
+        return np.column_stack([cx, cy, cz])
+
+    # --- Collect intersection points per cell ---
+    cell_points = {}
+
+    def _add_to_cells(edges, pts, axis):
+        """Add intersection points to the 4 cells surrounding each edge.
+
+        theta indices wrap with % Nc_theta; r, z indices clamp.
+        """
+        for idx in range(len(edges)):
+            ei, ej, ek = int(edges[idx, 0]), int(edges[idx, 1]), int(edges[idx, 2])
+            pt = pts[idx]
+            if axis == 0:  # r-edge at (ei, ej, ek): cells share j-1,j and k-1,k
+                for dj in (ej - 1, ej):
+                    dj_w = dj % Nc_theta
+                    for dk in (ek - 1, ek):
+                        if 0 <= dk < Nc_z_ext:
+                            cell_points.setdefault((ei, dj_w, dk), []).append(pt)
+            elif axis == 1:  # theta-edge at (ei, ej, ek): cells share i-1,i and k-1,k
+                for di in (ei - 1, ei):
+                    for dk in (ek - 1, ek):
+                        if 0 <= di < Nc_r_ext and 0 <= dk < Nc_z_ext:
+                            cell_points.setdefault((di, ej, dk), []).append(pt)
+            else:  # z-edge at (ei, ej, ek): cells share i-1,i and j-1,j
+                for di in (ei - 1, ei):
+                    for dj in (ej - 1, ej):
+                        dj_w = dj % Nc_theta
+                        if 0 <= di < Nc_r_ext:
+                            cell_points.setdefault((di, dj_w, ek), []).append(pt)
+
+    if len(er) > 0:
+        pts_r = _edge_points_r(er)
+        _add_to_cells(er, pts_r, axis=0)
+    if len(e_theta) > 0:
+        pts_theta = _edge_points_theta(e_theta)
+        _add_to_cells(e_theta, pts_theta, axis=1)
+    if len(ez) > 0:
+        pts_z = _edge_points_z(ez)
+        _add_to_cells(ez, pts_z, axis=2)
+
+    # Build vertex array
+    cell_to_vid = {}
+    vertices = []
+    for cell, pts_list in cell_points.items():
+        cell_to_vid[cell] = len(vertices)
+        vertices.append(np.mean(pts_list, axis=0))
+
+    if not vertices:
+        return np.empty((0, 3)), np.empty((0, 4), dtype=int)
+
+    vertices = np.array(vertices)
+
+    # --- Emit quads ---
+    quads = []
+
+    def _emit_quads_r(edges):
+        """Quads from r-directed sign-changing edges.
+        An r-edge at (i, j, k) is shared by cells:
+        (i, j-1, k-1), (i, j, k-1), (i, j, k), (i, j-1, k)
+        theta indices wrap.
+        """
+        for idx in range(len(edges)):
+            ei, ej, ek = int(edges[idx, 0]), int(edges[idx, 1]), int(edges[idx, 2])
+            cells = [
+                (ei, (ej - 1) % Nc_theta, ek - 1),
+                (ei, ej, ek - 1),
+                (ei, ej, ek),
+                (ei, (ej - 1) % Nc_theta, ek),
+            ]
+            # z boundary check: skip if k-1 or k out of range
+            if ek - 1 < 0 or ek >= Nc_z_ext:
+                continue
+            vids = [cell_to_vid.get(c) for c in cells]
+            if None not in vids:
+                if sign[ei, ej, ek] > 0:
+                    quads.append(vids)
+                else:
+                    quads.append([vids[0], vids[3], vids[2], vids[1]])
+
+    def _emit_quads_theta(edges):
+        """Quads from theta-directed sign-changing edges.
+        A theta-edge at (i, j, k) is shared by cells:
+        (i-1, j, k-1), (i, j, k-1), (i, j, k), (i-1, j, k)
+        """
+        for idx in range(len(edges)):
+            ei, ej, ek = int(edges[idx, 0]), int(edges[idx, 1]), int(edges[idx, 2])
+            cells = [
+                (ei - 1, ej, ek - 1),
+                (ei, ej, ek - 1),
+                (ei, ej, ek),
+                (ei - 1, ej, ek),
+            ]
+            # r and z boundary check
+            if ei - 1 < 0 or ei >= Nc_r_ext or ek - 1 < 0 or ek >= Nc_z_ext:
+                continue
+            vids = [cell_to_vid.get(c) for c in cells]
+            if None not in vids:
+                if sign[ei, ej, ek] > 0:
+                    quads.append(vids)
+                else:
+                    quads.append([vids[0], vids[3], vids[2], vids[1]])
+
+    def _emit_quads_z(edges):
+        """Quads from z-directed sign-changing edges.
+        A z-edge at (i, j, k) is shared by cells:
+        (i-1, j-1, k), (i, j-1, k), (i, j, k), (i-1, j, k)
+        theta indices wrap.
+        """
+        for idx in range(len(edges)):
+            ei, ej, ek = int(edges[idx, 0]), int(edges[idx, 1]), int(edges[idx, 2])
+            cells = [
+                (ei - 1, (ej - 1) % Nc_theta, ek),
+                (ei, (ej - 1) % Nc_theta, ek),
+                (ei, ej, ek),
+                (ei - 1, ej, ek),
+            ]
+            # r boundary check
+            if ei - 1 < 0 or ei >= Nc_r_ext:
+                continue
+            vids = [cell_to_vid.get(c) for c in cells]
+            if None not in vids:
+                if sign[ei, ej, ek] > 0:
+                    quads.append(vids)
+                else:
+                    quads.append([vids[0], vids[3], vids[2], vids[1]])
+
+    _emit_quads_r(er)
+    _emit_quads_theta(e_theta)
+    _emit_quads_z(ez)
+
+    if not quads:
+        return vertices, np.empty((0, 4), dtype=int)
+
+    return vertices, np.array(quads, dtype=int)

@@ -176,6 +176,88 @@ def generate(surface_type, output, cell_size, cells, mode, thickness,
     click.echo(f"\nDone in {elapsed:.1f}s.")
 
 
+@cli.command("generate-tube")
+@click.argument("surface_type")
+@click.option("-o", "--output", required=True, help="Output OBJ file path.")
+@click.option("--circumference", default=6, show_default=True,
+              help="Unit cells around the tube circumference.")
+@click.option("--wall", default=1, show_default=True,
+              help="Unit cells through the tube wall (radial).")
+@click.option("--length", default=1, show_default=True,
+              help="Unit cells along the tube axis.")
+@click.option("--grid-res", default=50, show_default=True,
+              help="Grid cells per axis per unit cell.")
+@click.option("--cell-size", default=10.0, show_default=True,
+              help="Unit cell size in mm.")
+@click.option("--offset", default=0.0, show_default=True,
+              help="Isosurface offset value.")
+@click.option("--thickness", default=0.0, show_default=True,
+              help="Shell thickness in mm (0 = zero-thickness surface).")
+def generate_tube(surface_type, output, circumference, wall, length,
+                  grid_res, cell_size, offset, thickness):
+    """Generate a TPMS tube (cylindrical lattice) and export as OBJ.
+
+    SURFACE_TYPE is the name of the TPMS (e.g. gyroid, schwarz-p).
+    """
+    t0 = time.time()
+
+    try:
+        surface = get_surface(surface_type)
+    except ValueError as e:
+        click.echo(f"Error: {e}", err=True)
+        sys.exit(1)
+
+    from tpms.meshing.dual_contour import dual_contour_tube
+    from tpms.export.obj import write_obj
+
+    period = surface.period
+    scale = cell_size / period
+
+    # Convert thickness from mm to domain spatial units
+    thickness_domain = thickness * period / cell_size if thickness > 0 else 0.0
+
+    r_inner_mm = circumference * cell_size / (2 * 3.141592653589793)
+    r_outer_mm = r_inner_mm + wall * cell_size
+
+    click.echo(f"Surface:       {surface.name} ({surface.description})")
+    click.echo(f"Cell size:     {cell_size} mm")
+    click.echo(f"Circumference: {circumference} cells")
+    click.echo(f"Wall:          {wall} cells")
+    click.echo(f"Length:        {length} cells")
+    click.echo(f"Inner radius:  {r_inner_mm:.2f} mm")
+    click.echo(f"Outer radius:  {r_outer_mm:.2f} mm")
+    click.echo(f"Grid:          {grid_res} cells per axis per unit cell")
+    click.echo(f"Offset:        {offset}")
+    if thickness > 0:
+        click.echo(f"Thickness:     {thickness} mm (domain: {thickness_domain:.4f})")
+    click.echo()
+
+    click.echo("Running cylindrical dual contouring...")
+    vertices, quads = dual_contour_tube(
+        surface, grid_res=grid_res,
+        circumference_cells=circumference,
+        thickness_cells=wall,
+        length_cells=length,
+        offset=offset,
+        thickness=thickness_domain,
+    )
+
+    click.echo(f"  {len(vertices)} vertices, {len(quads)} quads")
+
+    if len(vertices) == 0:
+        click.echo("Error: No surface found.", err=True)
+        sys.exit(1)
+
+    # Scale from domain units to mm
+    vertices_mm = vertices * scale
+
+    click.echo(f"Exporting OBJ to {output}...")
+    write_obj(vertices_mm, quads, output)
+
+    elapsed = time.time() - t0
+    click.echo(f"\nDone in {elapsed:.1f}s.")
+
+
 @cli.command("generate-mesh")
 @click.argument("surface_type")
 @click.option("-o", "--output", required=True, help="Output OBJ file path.")

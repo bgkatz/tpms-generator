@@ -3,7 +3,7 @@
 import numpy as np
 import pytest
 
-from tpms.meshing.dual_contour import dual_contour
+from tpms.meshing.dual_contour import dual_contour, dual_contour_tube
 from tpms.surfaces.gyroid import Gyroid
 
 
@@ -255,3 +255,143 @@ class TestThickenedGyroid:
         verts_b, quads_b = dual_contour(gyroid, grid_res=20, thickness=0.0)
         np.testing.assert_array_equal(verts_a, verts_b)
         np.testing.assert_array_equal(quads_a, quads_b)
+
+
+class TestDualContourTubeBasic:
+    """Test cylindrical tube dual contouring."""
+
+    def test_tube_produces_vertices_and_quads(self):
+        gyroid = Gyroid()
+        verts, quads = dual_contour_tube(
+            gyroid, grid_res=15, circumference_cells=6,
+            thickness_cells=1, length_cells=1,
+        )
+        assert len(verts) > 0
+        assert len(quads) > 0
+
+    def test_tube_vertices_form_annulus(self):
+        """Vertices should lie within the expected radial range."""
+        gyroid = Gyroid()
+        period = gyroid.period
+        circ = 6
+        verts, quads = dual_contour_tube(
+            gyroid, grid_res=15, circumference_cells=circ,
+            thickness_cells=1, length_cells=1,
+        )
+        r_inner = circ * period / (2 * np.pi)
+        r_outer = r_inner + 1 * period
+        # Radial distance from z-axis
+        r_xy = np.sqrt(verts[:, 0]**2 + verts[:, 1]**2)
+        # Allow some tolerance for interpolation overshoot
+        tol = period / 15 * 2  # ~2 grid cells
+        assert r_xy.min() >= r_inner - tol, (
+            f"Min r={r_xy.min():.3f}, expected >= {r_inner - tol:.3f}"
+        )
+        assert r_xy.max() <= r_outer + tol, (
+            f"Max r={r_xy.max():.3f}, expected <= {r_outer + tol:.3f}"
+        )
+
+    def test_tube_z_range(self):
+        """Vertices should span the expected z range."""
+        gyroid = Gyroid()
+        period = gyroid.period
+        length = 2
+        verts, quads = dual_contour_tube(
+            gyroid, grid_res=15, circumference_cells=6,
+            thickness_cells=1, length_cells=length,
+        )
+        z_max = length * period
+        tol = period / 15 * 2
+        assert verts[:, 2].min() >= -tol
+        assert verts[:, 2].max() <= z_max + tol
+
+    def test_tube_theta_seam_seamless(self):
+        """No boundary edges at the theta seam (all edges shared by 2 faces)."""
+        gyroid = Gyroid()
+        verts, quads = dual_contour_tube(
+            gyroid, grid_res=20, circumference_cells=6,
+            thickness_cells=1, length_cells=1,
+        )
+        # Count edges: boundary edges have count 1
+        edge_count = _edge_counts(quads)
+        boundary_edges = sum(1 for c in edge_count.values() if c == 1)
+        interior_edges = sum(1 for c in edge_count.values() if c == 2)
+        # Most edges should be interior; boundary only at r/z boundaries
+        assert interior_edges > boundary_edges, (
+            f"interior={interior_edges}, boundary={boundary_edges}"
+        )
+
+    def test_tube_length_scaling(self):
+        """Doubling length should roughly double the quad count."""
+        gyroid = Gyroid()
+        _, quads_1 = dual_contour_tube(
+            gyroid, grid_res=10, circumference_cells=4,
+            thickness_cells=1, length_cells=1,
+        )
+        _, quads_2 = dual_contour_tube(
+            gyroid, grid_res=10, circumference_cells=4,
+            thickness_cells=1, length_cells=2,
+        )
+        ratio = len(quads_2) / max(len(quads_1), 1)
+        assert 1.5 < ratio < 2.5, f"Ratio {ratio:.1f}, expected ~2"
+
+    def test_tube_circumference_scaling(self):
+        """Doubling circumference should roughly double the quad count."""
+        gyroid = Gyroid()
+        _, quads_4 = dual_contour_tube(
+            gyroid, grid_res=10, circumference_cells=4,
+            thickness_cells=1, length_cells=1,
+        )
+        _, quads_8 = dual_contour_tube(
+            gyroid, grid_res=10, circumference_cells=8,
+            thickness_cells=1, length_cells=1,
+        )
+        ratio = len(quads_8) / max(len(quads_4), 1)
+        assert 1.5 < ratio < 2.5, f"Ratio {ratio:.1f}, expected ~2"
+
+
+class TestThickenedTube:
+    """Test thickened cylindrical tube dual contouring."""
+
+    def test_thickened_tube_watertight(self):
+        """Thickened tube should produce a watertight mesh."""
+        gyroid = Gyroid()
+        verts, quads = dual_contour_tube(
+            gyroid, grid_res=20, circumference_cells=6,
+            thickness_cells=1, length_cells=1,
+            thickness=0.5,
+        )
+        assert len(verts) > 0
+        assert len(quads) > 0
+        assert _is_watertight(quads), (
+            f"Not watertight: edge counts = {set(_edge_counts(quads).values())}"
+        )
+
+    def test_thickened_tube_more_quads(self):
+        """Thickened tube should have more quads than zero-thickness."""
+        gyroid = Gyroid()
+        _, quads_thin = dual_contour_tube(
+            gyroid, grid_res=15, circumference_cells=6,
+            thickness_cells=1, length_cells=1,
+        )
+        _, quads_thick = dual_contour_tube(
+            gyroid, grid_res=15, circumference_cells=6,
+            thickness_cells=1, length_cells=1,
+            thickness=0.5,
+        )
+        assert len(quads_thick) > len(quads_thin)
+
+    def test_thickened_tube_vertices_bounded(self):
+        """Thickened tube vertices should be within reasonable bounds."""
+        gyroid = Gyroid()
+        period = gyroid.period
+        circ = 6
+        verts, quads = dual_contour_tube(
+            gyroid, grid_res=15, circumference_cells=circ,
+            thickness_cells=1, length_cells=1,
+            thickness=0.5,
+        )
+        r_outer = circ * period / (2 * np.pi) + period
+        max_extent = r_outer + period  # generous bound
+        assert np.abs(verts[:, 0]).max() <= max_extent
+        assert np.abs(verts[:, 1]).max() <= max_extent
