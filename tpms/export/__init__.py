@@ -1,1 +1,1 @@
-"""STEP file export."""
+"""OBJ mesh export."""
