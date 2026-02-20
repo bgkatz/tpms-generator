@@ -1,6 +1,6 @@
 # TPMS Lattice Generator
 
-A Python CLI tool that generates **Triply Periodic Minimal Surface (TPMS)** lattice structures and exports them as **quad meshes (OBJ)** via dual contouring, including cylindrical tube lattices.
+A Python tool that generates **Triply Periodic Minimal Surface (TPMS)** lattice structures and exports them as **quad meshes (OBJ)** via dual contouring, including cylindrical tube lattices. Includes both a CLI and an interactive GUI with 3D preview.
 
 ## Supported TPMS Types
 
@@ -28,7 +28,7 @@ A Python CLI tool that generates **Triply Periodic Minimal Surface (TPMS)** latt
 pip install -e .
 ```
 
-This installs the dependencies (`numpy`, `scipy`, `scikit-image`, `click`) automatically.
+This installs the dependencies (`numpy`, `scipy`, `scikit-image`, `click`, `pyvista`) automatically.
 
 ### Verifying the installation
 
@@ -39,6 +39,23 @@ python -m tpms list-surfaces
 If you see the table of 8 surface types, you're good to go.
 
 ## Usage
+
+### Interactive GUI
+
+Launch the GUI for visual parameter tuning and 3D preview:
+
+```bash
+python -m tpms gui
+# or
+python -m tpms.gui
+```
+
+The GUI provides:
+- **Surface selector** dropdown with all 8 TPMS types
+- **Flat Mesh / Tube** mode tabs with per-mode parameters
+- **Common controls** for grid resolution, cell size, offset, and shell thickness
+- **3D preview** with proper lighting, smooth shading, and mouse rotation/zoom (PyVista/VTK)
+- **Export OBJ** button to save the previewed mesh
 
 ### List available surfaces
 
@@ -112,7 +129,14 @@ The inner radius is derived from the circumference: `r_inner = circumference * c
 tpms/
 ├── __init__.py
 ├── __main__.py              # python -m tpms entry point
-├── cli.py                   # Click CLI (generate-mesh, generate-tube, list-surfaces)
+├── cli.py                   # Click CLI (generate-mesh, generate-tube, list-surfaces, gui)
+├── gui/
+│   ├── __init__.py          # launch_gui() entry point
+│   ├── __main__.py          # python -m tpms.gui entry point
+│   ├── app.py               # Main TPMSApp window
+│   ├── panels.py            # MeshPanel / TubePanel parameter widgets
+│   ├── preview.py           # PyVista 3D preview window
+│   └── worker.py            # Background thread for mesh generation
 ├── surfaces/
 │   ├── base.py              # Abstract TPMSSurface class
 │   ├── gyroid.py            # Each surface: evaluate() + gradient()
@@ -150,6 +174,7 @@ python -m pytest tpms/tests/ -v
 | scipy | pip | Numerical methods |
 | scikit-image | pip | Marching squares contour extraction |
 | click | pip | CLI framework |
+| pyvista | pip | GUI 3D preview (VTK-based) |
 
 ## License
 

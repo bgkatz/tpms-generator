@@ -171,3 +171,20 @@ def generate_mesh(surface_type, output, grid_res, offset, cell_size, cells, thic
 
     elapsed = time.time() - t0
     click.echo(f"\nDone in {elapsed:.1f}s.")
+
+
+@cli.command("gui")
+def gui_cmd():
+    """Launch the interactive GUI (requires pyvista)."""
+    try:
+        import pyvista  # noqa: F401
+    except ImportError:
+        click.echo(
+            "Error: pyvista is required for the GUI.\n"
+            "Install it with: pip install pyvista",
+            err=True,
+        )
+        sys.exit(1)
+
+    from tpms.gui import launch_gui
+    launch_gui()
