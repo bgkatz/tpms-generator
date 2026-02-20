@@ -19,7 +19,7 @@ class TPMSApp:
     def __init__(self):
         self._root = tk.Tk()
         self._root.title("TPMS Lattice Generator")
-        self._root.geometry("340x520")
+        self._root.geometry("340x580")
         self._root.resizable(False, False)
 
         self._vertices = None
@@ -114,16 +114,24 @@ class TPMSApp:
         is_tube = self._notebook.index(self._notebook.select()) == 1
 
         if is_tube:
+            tp = self._tube_panel
             kwargs = dict(
                 surface=surface,
                 grid_res=grid_res,
-                circumference_cells=self._tube_panel.circumference.get(),
-                thickness_cells=self._tube_panel.wall.get(),
-                length_cells=self._tube_panel.length.get(),
+                circumference_cells=tp.circumference.get(),
+                thickness_cells=tp.wall.get(),
+                length_cells=tp.length.get(),
                 offset=offset,
                 thickness=thickness_domain,
+                thickness_grad_radial=(
+                    tp.grad_radial[0].get(), tp.grad_radial[1].get(),
+                ),
+                thickness_grad_axial=(
+                    tp.grad_axial[0].get(), tp.grad_axial[1].get(),
+                ),
             )
         else:
+            mp = self._mesh_panel
             kwargs = dict(
                 surface=surface,
                 grid_res=grid_res,
@@ -132,9 +140,18 @@ class TPMSApp:
                 offset=offset,
                 thickness=thickness_domain,
                 cells=(
-                    self._mesh_panel.cells_x.get(),
-                    self._mesh_panel.cells_y.get(),
-                    self._mesh_panel.cells_z.get(),
+                    mp.cells_x.get(),
+                    mp.cells_y.get(),
+                    mp.cells_z.get(),
+                ),
+                thickness_grad_x=(
+                    mp.grad_x[0].get(), mp.grad_x[1].get(),
+                ),
+                thickness_grad_y=(
+                    mp.grad_y[0].get(), mp.grad_y[1].get(),
+                ),
+                thickness_grad_z=(
+                    mp.grad_z[0].get(), mp.grad_z[1].get(),
                 ),
             )
 

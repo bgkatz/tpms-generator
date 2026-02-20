@@ -30,8 +30,23 @@ def _estimate_thickness_offset(surface, half_thickness, domain_min, domain_max):
     return half_thickness * avg_grad
 
 
+def _gradient_magnitude_grid(surface, X, Y, Z):
+    """Compute |grad f| at every grid point."""
+    dx, dy, dz = surface.gradient(X, Y, Z)
+    return np.sqrt(dx**2 + dy**2 + dz**2)
+
+
+def _has_gradient(grad_x, grad_y, grad_z):
+    """Return True if any gradient factor is non-uniform."""
+    return (grad_x != (1.0, 1.0) or grad_y != (1.0, 1.0)
+            or grad_z != (1.0, 1.0))
+
+
 def dual_contour(surface, grid_res=50, domain_min=0.0, domain_max=None,
-                 offset=0.0, thickness=0.0, cells=(1, 1, 1)):
+                 offset=0.0, thickness=0.0, cells=(1, 1, 1),
+                 thickness_grad_x=(1.0, 1.0),
+                 thickness_grad_y=(1.0, 1.0),
+                 thickness_grad_z=(1.0, 1.0)):
     """Dual contouring of an implicit TPMS surface.
 
     Parameters
@@ -51,6 +66,12 @@ def dual_contour(surface, grid_res=50, domain_min=0.0, domain_max=None,
         watertight closed shell via max(|f - offset| - iso_offset, box).
     cells : tuple of 3 ints
         Number of unit cells along (X, Y, Z).
+    thickness_grad_x : tuple of 2 floats
+        (start_factor, end_factor) for thickness along X. Default (1.0, 1.0).
+    thickness_grad_y : tuple of 2 floats
+        (start_factor, end_factor) for thickness along Y. Default (1.0, 1.0).
+    thickness_grad_z : tuple of 2 floats
+        (start_factor, end_factor) for thickness along Z. Default (1.0, 1.0).
 
     Returns
     -------
@@ -84,11 +105,28 @@ def dual_contour(surface, grid_res=50, domain_min=0.0, domain_max=None,
         lin_z = np.linspace(domain_min - pad * step, zmax + pad * step, Ncz + 1)
         X, Y, Z = np.meshgrid(lin_x, lin_y, lin_z, indexing='ij')
 
-        # Shell function: negative inside the shell
-        iso_offset = _estimate_thickness_offset(
-            surface, thickness / 2, domain_min, domain_max
-        )
         F_raw = surface.evaluate(X, Y, Z) - offset
+
+        if _has_gradient(thickness_grad_x, thickness_grad_y, thickness_grad_z):
+            # Spatially varying thickness via local gradient magnitude
+            t_x = np.clip((lin_x - domain_min) / (xmax - domain_min), 0, 1)
+            t_y = np.clip((lin_y - domain_min) / (ymax - domain_min), 0, 1)
+            t_z = np.clip((lin_z - domain_min) / (zmax - domain_min), 0, 1)
+
+            fx = ((1 - t_x) * thickness_grad_x[0] + t_x * thickness_grad_x[1]).reshape(-1, 1, 1)
+            fy = ((1 - t_y) * thickness_grad_y[0] + t_y * thickness_grad_y[1]).reshape(1, -1, 1)
+            fz = ((1 - t_z) * thickness_grad_z[0] + t_z * thickness_grad_z[1]).reshape(1, 1, -1)
+
+            local_thickness = thickness * fx * fy * fz
+            grad_mag = _gradient_magnitude_grid(surface, X, Y, Z)
+            grad_mag = np.maximum(grad_mag, 1e-10)
+            iso_offset = (local_thickness / 2) * grad_mag
+        else:
+            # Uniform thickness — use averaged estimate (backward compatible)
+            iso_offset = _estimate_thickness_offset(
+                surface, thickness / 2, domain_min, domain_max
+            )
+
         F_shell = np.abs(F_raw) - iso_offset
 
         # Box function: negative inside tiled domain
@@ -281,7 +319,9 @@ def dual_contour(surface, grid_res=50, domain_min=0.0, domain_max=None,
 
 def dual_contour_tube(surface, grid_res=50, circumference_cells=6,
                       thickness_cells=1, length_cells=1,
-                      offset=0.0, thickness=0.0):
+                      offset=0.0, thickness=0.0,
+                      thickness_grad_radial=(1.0, 1.0),
+                      thickness_grad_axial=(1.0, 1.0)):
     """Dual contouring of a TPMS surface mapped onto a cylindrical tube.
 
     The TPMS x-coordinate maps to the angular (theta) direction, which wraps
@@ -305,6 +345,10 @@ def dual_contour_tube(surface, grid_res=50, circumference_cells=6,
     thickness : float
         Shell thickness in domain spatial units. When > 0, produces a
         watertight closed shell via max(|f - offset| - iso_offset, box).
+    thickness_grad_radial : tuple of 2 floats
+        (start_factor, end_factor) for thickness inner→outer. Default (1.0, 1.0).
+    thickness_grad_axial : tuple of 2 floats
+        (start_factor, end_factor) for thickness bottom→top. Default (1.0, 1.0).
 
     Returns
     -------
@@ -356,10 +400,30 @@ def dual_contour_tube(surface, grid_res=50, circumference_cells=6,
 
     # Evaluate implicit function
     if thickness > 0:
-        iso_offset = _estimate_thickness_offset(
-            surface, thickness / 2, 0.0, period
-        )
         F_raw = surface.evaluate(x_tpms, y_tpms, z_tpms) - offset
+
+        has_tube_grad = (thickness_grad_radial != (1.0, 1.0)
+                         or thickness_grad_axial != (1.0, 1.0))
+
+        if has_tube_grad:
+            # Spatially varying thickness via local gradient magnitude
+            t_r = np.clip((lin_r - r_inner) / (r_outer - r_inner), 0, 1)
+            t_z = np.clip(lin_z / z_max, 0, 1)
+
+            fr = ((1 - t_r) * thickness_grad_radial[0]
+                  + t_r * thickness_grad_radial[1]).reshape(-1, 1, 1)
+            fz = ((1 - t_z) * thickness_grad_axial[0]
+                  + t_z * thickness_grad_axial[1]).reshape(1, 1, -1)
+
+            local_thickness = thickness * fr * fz
+            grad_mag = _gradient_magnitude_grid(surface, x_tpms, y_tpms, z_tpms)
+            grad_mag = np.maximum(grad_mag, 1e-10)
+            iso_offset = (local_thickness / 2) * grad_mag
+        else:
+            iso_offset = _estimate_thickness_offset(
+                surface, thickness / 2, 0.0, period
+            )
+
         F_shell = np.abs(F_raw) - iso_offset
 
         # Box function: caps tube ends + inner/outer walls (not theta)

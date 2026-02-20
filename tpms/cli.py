@@ -40,8 +40,13 @@ def list_surfaces_cmd():
               help="Isosurface offset value.")
 @click.option("--thickness", default=0.0, show_default=True,
               help="Shell thickness in mm (0 = zero-thickness surface).")
+@click.option("--grad-radial", nargs=2, type=float, default=(1.0, 1.0), show_default=True,
+              help="Thickness gradient factor inner→outer (start end).")
+@click.option("--grad-axial", nargs=2, type=float, default=(1.0, 1.0), show_default=True,
+              help="Thickness gradient factor bottom→top (start end).")
 def generate_tube(surface_type, output, circumference, wall, length,
-                  grid_res, cell_size, offset, thickness):
+                  grid_res, cell_size, offset, thickness,
+                  grad_radial, grad_axial):
     """Generate a TPMS tube (cylindrical lattice) and export as OBJ.
 
     SURFACE_TYPE is the name of the TPMS (e.g. gyroid, schwarz-p).
@@ -79,6 +84,11 @@ def generate_tube(surface_type, output, circumference, wall, length,
         click.echo(f"Thickness:     {thickness} mm (domain: {thickness_domain:.4f})")
     click.echo()
 
+    has_grad = grad_radial != (1.0, 1.0) or grad_axial != (1.0, 1.0)
+    if thickness > 0 and has_grad:
+        click.echo(f"Gradient radial: {grad_radial[0]:.2f} → {grad_radial[1]:.2f}")
+        click.echo(f"Gradient axial:  {grad_axial[0]:.2f} → {grad_axial[1]:.2f}")
+
     click.echo("Running cylindrical dual contouring...")
     vertices, quads = dual_contour_tube(
         surface, grid_res=grid_res,
@@ -87,6 +97,8 @@ def generate_tube(surface_type, output, circumference, wall, length,
         length_cells=length,
         offset=offset,
         thickness=thickness_domain,
+        thickness_grad_radial=grad_radial,
+        thickness_grad_axial=grad_axial,
     )
 
     click.echo(f"  {len(vertices)} vertices, {len(quads)} quads")
@@ -117,7 +129,14 @@ def generate_tube(surface_type, output, circumference, wall, length,
 )
 @click.option("--thickness", default=0.0, show_default=True,
               help="Shell thickness in mm (0 = zero-thickness surface).")
-def generate_mesh(surface_type, output, grid_res, offset, cell_size, cells, thickness):
+@click.option("--grad-x", nargs=2, type=float, default=(1.0, 1.0), show_default=True,
+              help="Thickness gradient factor along X (start end).")
+@click.option("--grad-y", nargs=2, type=float, default=(1.0, 1.0), show_default=True,
+              help="Thickness gradient factor along Y (start end).")
+@click.option("--grad-z", nargs=2, type=float, default=(1.0, 1.0), show_default=True,
+              help="Thickness gradient factor along Z (start end).")
+def generate_mesh(surface_type, output, grid_res, offset, cell_size, cells, thickness,
+                  grad_x, grad_y, grad_z):
     """Generate a TPMS quad mesh via dual contouring and export as OBJ.
 
     SURFACE_TYPE is the name of the TPMS (e.g. gyroid, schwarz-p).
@@ -148,6 +167,12 @@ def generate_mesh(surface_type, output, grid_res, offset, cell_size, cells, thic
         click.echo(f"Thickness: {thickness} mm (domain: {thickness_domain:.4f})")
     click.echo()
 
+    has_grad = grad_x != (1.0, 1.0) or grad_y != (1.0, 1.0) or grad_z != (1.0, 1.0)
+    if thickness > 0 and has_grad:
+        click.echo(f"Gradient X: {grad_x[0]:.2f} → {grad_x[1]:.2f}")
+        click.echo(f"Gradient Y: {grad_y[0]:.2f} → {grad_y[1]:.2f}")
+        click.echo(f"Gradient Z: {grad_z[0]:.2f} → {grad_z[1]:.2f}")
+
     click.echo("Running dual contouring...")
     vertices, quads = dual_contour(
         surface, grid_res=grid_res,
@@ -155,6 +180,9 @@ def generate_mesh(surface_type, output, grid_res, offset, cell_size, cells, thic
         offset=offset,
         thickness=thickness_domain,
         cells=cells,
+        thickness_grad_x=grad_x,
+        thickness_grad_y=grad_y,
+        thickness_grad_z=grad_z,
     )
 
     click.echo(f"  {len(vertices)} vertices, {len(quads)} quads")
