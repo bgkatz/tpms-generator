@@ -123,13 +123,88 @@ python -m tpms generate-tube [OPTIONS] SURFACE_TYPE
 
 The inner radius is derived from the circumference: `r_inner = circumference * cell_size / (2*pi)`. The theta direction maps to the TPMS x-coordinate, creating a seamless periodic wrap.
 
+### Thermal-hydraulic analysis
+
+Estimate fluid outlet temperature, heat duty, and pressure drop for a fluid flowing through a TPMS lattice with **isothermal walls** (the solid is held at a fixed `T_wall`). The model uses published Nu/f correlations and the closed-form `(T_w - T_out)/(T_w - T_in) = exp(-NTU)` energy balance.
+
+> **Nu correlation source.** Sheet-topology gyroid, Schwarz-P, and Schwarz-D all use the unified fit from Brambati, Guilizzoni & Foletti, *Appl. Therm. Eng.* 242 (2024) 122492:
+>
+> ```
+> Nu = 0.0964 * Re^0.7136 * Pr^0.4
+> ```
+>
+> Validated for `5000 ≤ Re ≤ 50000`, `0.7 ≤ Pr ≤ 7`, porosity 70-90%, ±20% scatter. Out-of-band Re/Pr trigger a warning and extrapolate.
+>
+> **Laminar Nu floor.** Below `Re ≈ 50`, Brambati's pure-Re power law dips below the laminar conduction-limited asymptote `Nu ≈ 3.66` (round-pipe, isothermal-wall, fully developed). `evaluate()` clamps Nu from below at `nu_floor = 3.66` (configurable per correlation entry) so heavily-extrapolated low-Re calls don't produce nonsensically small `h`. Designs with `Re ≪ 50` are still uncertain and should be CFD-checked.
+>
+> **Convention caveat.** Brambati uses pore-diameter Re with interstitial velocity; this codebase uses superficial velocity with `D_h = 4 ε / σ` for both Re and Nu. Exponents and Nu-side scaling are preserved, but absolute Re differs by an O(1)-O(few) geometry-dependent factor. For absolute accuracy, you would have to compute the inscribed-sphere pore diameter per surface and switch the Re convention.
+>
+> **Friction factor is still a placeholder** (`f = 96/Re + 0.45`, Hagen-Poiseuille parallel-plate analog + literature-typical Forchheimer plateau) — Brambati does not publish one. Replace with values from Renon & Jeanningros 2024 (IJHMT, S0017931024014273) or Kaur & Singh 2021 before trusting absolute ΔP. Surfaces other than gyroid / Schwarz-P / Schwarz-D fall back to the same Brambati fit and emit a warning.
+
+#### Flat lattice
+
+```bash
+python -m tpms thermal-analysis gyroid \
+  --thickness 1.0 --cell-size 10 --cells 2 2 4 --flow-axis z \
+  --fluid water --mdot 0.05 --t-in 20 --t-wall 80
+```
+
+| Option | Default | Description |
+|--------|---------|-------------|
+| `--cell-size` | `10.0` | Unit cell size in mm |
+| `--thickness` | *(required)* | Sheet thickness in mm (must be > 0) |
+| `--cells X Y Z` | `2 2 4` | Number of unit cells along each axis |
+| `--flow-axis` | `z` | Flow direction (`x`, `y`, or `z`) |
+| `--fluid` | `water` | Working fluid (`water` or `air`) |
+| `--mdot` | *(required)* | Mass flow rate in kg/s |
+| `--t-in` | *(required)* | Inlet fluid temperature in °C |
+| `--t-wall` | *(required)* | Isothermal wall temperature in °C |
+| `--offset` | `0.0` | Isosurface offset value |
+
+The output prints geometry (porosity, specific area, hydraulic diameter), flow (`Re`, `Pr`), the correlation provenance and outputs (`Nu`, `h`, `f`), and the energy-balance results (`NTU`, `T_out`, `LMTD`, heat duty, ΔP).
+
+#### Tube (axial flow)
+
+Flow runs along the tube axis (z); the fluid sees an annular cross-section between `r_inner` and `r_outer`.
+
+```bash
+python -m tpms thermal-analysis-tube gyroid \
+  --thickness 1.0 --cell-size 10 \
+  --circumference 8 --wall 1 --length 4 \
+  --fluid water --mdot 0.05 --t-in 20 --t-wall 80
+```
+
+| Option | Default | Description |
+|--------|---------|-------------|
+| `--cell-size` | `10.0` | Unit cell size in mm |
+| `--thickness` | *(required)* | Sheet thickness in mm (must be > 0) |
+| `--circumference` | `6` | Unit cells around the tube circumference |
+| `--wall` | `1` | Unit cells through the tube wall (radial) |
+| `--length` | `4` | Unit cells along the tube axis (z) |
+| `--fluid` | `water` | Working fluid (`water` or `air`) |
+| `--mdot` | *(required)* | Mass flow rate in kg/s |
+| `--t-in` | *(required)* | Inlet fluid temperature in °C |
+| `--t-wall` | *(required)* | Isothermal wall temperature in °C |
+| `--offset` | `0.0` | Isosurface offset value |
+
+Tube porosity is computed by r-weighted voxel integration in cylindrical coordinates (the cylindrical Jacobian gives slightly more weight to outer radii vs. the flat unit-cell approximation). Specific area comes from summing quad areas from the same `dual_contour_tube` pipeline used for OBJ export.
+
+#### Caveats
+
+- Sheet topology only; `thickness > 0` required.
+- Fluid properties are constant (evaluated at a reference temperature, not film-corrected).
+- Plug flow, fully developed — no entrance-length correction.
+- Wall is uniform `T_wall` — no solid-side temperature gradient.
+- Pressure drop is Darcy with the same correlation `f` as heat transfer.
+- Surfaces with no entry in the correlation registry fall back to the gyroid fit and emit a warning.
+
 ## Project Structure
 
 ```
 tpms/
 ├── __init__.py
 ├── __main__.py              # python -m tpms entry point
-├── cli.py                   # Click CLI (generate-mesh, generate-tube, list-surfaces, gui)
+├── cli.py                   # Click CLI (generate-mesh, generate-tube, list-surfaces, gui, thermal-analysis[-tube])
 ├── gui/
 │   ├── __init__.py          # launch_gui() entry point
 │   ├── __main__.py          # python -m tpms.gui entry point
@@ -152,11 +227,17 @@ tpms/
 │   └── dual_contour.py      # Dual contouring -> quad mesh
 ├── export/
 │   └── obj.py               # OBJ writer (quad mesh)
+├── thermo/
+│   ├── geometry.py          # Porosity, specific area, hydraulic diameter
+│   ├── fluids.py            # Fluid property table (water, air)
+│   ├── correlations.py      # Nu(Re,Pr) and f(Re) registry per surface
+│   └── analysis.py          # analyze_flat / analyze_tube (NTU + dP)
 ├── utils/
 │   └── __init__.py
 └── tests/
     ├── test_surfaces.py     # Implicit functions + gradient validation
     ├── test_dual_contour.py # Dual contouring mesh tests
+    ├── test_thermo.py       # Thermal-hydraulic analysis
     └── test_cli.py          # CLI interface
 ```
 

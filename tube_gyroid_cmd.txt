@@ -1,0 +1,1 @@
+  python -m tpms generate-tube gyroid -o gyroid.obj --cell-size 4.17 --thickness 0.75 --circumference 6 --wall 2 --length 10 --grid-res 10

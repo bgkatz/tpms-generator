@@ -216,3 +216,192 @@ def gui_cmd():
 
     from tpms.gui import launch_gui
     launch_gui()
+
+
+@cli.command("thermal-analysis")
+@click.argument("surface_type")
+@click.option("--cell-size", default=10.0, show_default=True,
+              help="Unit cell size in mm.")
+@click.option("--thickness", required=True, type=float,
+              help="Sheet thickness in mm (must be > 0).")
+@click.option("--cells", nargs=3, type=int, default=(2, 2, 4), show_default=True,
+              help="Number of unit cells along X Y Z.")
+@click.option("--flow-axis", type=click.Choice(["x", "y", "z"]),
+              default="z", show_default=True, help="Flow direction.")
+@click.option("--fluid", default="water", show_default=True,
+              help="Working fluid (water, air).")
+@click.option("--mdot", required=True, type=float,
+              help="Mass flow rate in kg/s.")
+@click.option("--t-in", required=True, type=float,
+              help="Inlet fluid temperature in deg C.")
+@click.option("--t-wall", required=True, type=float,
+              help="Isothermal wall temperature in deg C.")
+@click.option("--offset", default=0.0, show_default=True,
+              help="Isosurface offset value.")
+def thermal_analysis(surface_type, cell_size, thickness, cells, flow_axis,
+                     fluid, mdot, t_in, t_wall, offset):
+    """Estimate outlet temperature and pressure drop for fluid through a TPMS lattice.
+
+    Assumes isothermal solid wall, sheet topology, fully-developed flow.
+    Uses provisional Nu/f correlations from the TPMS literature.
+    """
+    from tpms.surfaces.registry import get_surface
+    from tpms.thermo import analyze_flat, get_fluid
+
+    try:
+        surface = get_surface(surface_type)
+        f = get_fluid(fluid)
+    except ValueError as e:
+        click.echo(f"Error: {e}", err=True)
+        sys.exit(1)
+
+    try:
+        res = analyze_flat(
+            surface=surface,
+            cell_size_mm=cell_size,
+            thickness_mm=thickness,
+            cells=tuple(cells),
+            fluid=f,
+            mdot_kg_s=mdot,
+            t_in_C=t_in,
+            t_wall_C=t_wall,
+            flow_axis=flow_axis,
+            offset=offset,
+        )
+    except ValueError as e:
+        click.echo(f"Error: {e}", err=True)
+        sys.exit(1)
+    click.echo(f"Surface:    {res.surface}  (sheet topology)")
+    click.echo(f"Fluid:      {res.fluid}  (rho={f.rho:.1f} kg/m^3, "
+               f"cp={f.cp:.0f} J/kg.K, k={f.k:.4f} W/m.K, mu={f.mu:.3e} Pa.s)")
+    click.echo(f"Lattice:    {res.cells[0]}x{res.cells[1]}x{res.cells[2]} cells "
+               f"@ {res.cell_size_mm} mm,  thickness={res.thickness_mm} mm,  "
+               f"flow along {flow_axis}")
+    click.echo()
+    click.echo(f"Geometry")
+    click.echo(f"  porosity            {res.geometry.porosity:.3f}")
+    click.echo(f"  specific area       {res.geometry.specific_area:.4f} 1/mm")
+    click.echo(f"  hydraulic diameter  {res.geometry.hydraulic_diameter:.3f} mm")
+    click.echo(f"  cross-section       {res.cross_section_mm2:.1f} mm^2")
+    click.echo(f"  flow length         {res.flow_length_mm:.1f} mm")
+    click.echo(f"  wetted area         {res.wetted_area_mm2:.0f} mm^2")
+    click.echo()
+    click.echo(f"Flow")
+    click.echo(f"  superficial vel.    {res.superficial_velocity_m_s:.4f} m/s")
+    click.echo(f"  Reynolds            {res.reynolds:.0f}")
+    click.echo(f"  Prandtl             {res.prandtl:.2f}")
+    click.echo()
+    click.echo(f"Correlation: {res.correlation_source}")
+    if res.correlation_notes:
+        click.echo(f"  {res.correlation_notes}")
+    click.echo(f"  Nusselt             {res.nusselt:.2f}")
+    click.echo(f"  friction factor     {res.friction_factor:.4f}")
+    click.echo(f"  h                   {res.heat_transfer_coefficient_W_m2K:.0f} W/m^2.K")
+    click.echo()
+    click.echo(f"Energy balance (isothermal wall T_w={res.t_wall_C} C)")
+    click.echo(f"  NTU                 {res.ntu:.3f}")
+    click.echo(f"  T_in                {res.t_in_C:.2f} C")
+    click.echo(f"  T_out               {res.t_out_C:.2f} C")
+    click.echo(f"  LMTD                {res.lmtd_K:.2f} K")
+    click.echo(f"  heat duty           {res.heat_duty_W:.1f} W")
+    click.echo()
+    click.echo(f"Pressure drop         {res.pressure_drop_Pa:.1f} Pa")
+
+
+@cli.command("thermal-analysis-tube")
+@click.argument("surface_type")
+@click.option("--cell-size", default=10.0, show_default=True,
+              help="Unit cell size in mm.")
+@click.option("--thickness", required=True, type=float,
+              help="Sheet thickness in mm (must be > 0).")
+@click.option("--circumference", default=6, show_default=True,
+              help="Unit cells around the tube circumference.")
+@click.option("--wall", default=1, show_default=True,
+              help="Unit cells through the tube wall (radial).")
+@click.option("--length", default=4, show_default=True,
+              help="Unit cells along the tube axis.")
+@click.option("--fluid", default="water", show_default=True,
+              help="Working fluid (water, air).")
+@click.option("--mdot", required=True, type=float,
+              help="Mass flow rate in kg/s.")
+@click.option("--t-in", required=True, type=float,
+              help="Inlet fluid temperature in deg C.")
+@click.option("--t-wall", required=True, type=float,
+              help="Isothermal wall temperature in deg C.")
+@click.option("--offset", default=0.0, show_default=True,
+              help="Isosurface offset value.")
+def thermal_analysis_tube(surface_type, cell_size, thickness,
+                          circumference, wall, length,
+                          fluid, mdot, t_in, t_wall, offset):
+    """Estimate outlet temperature and pressure drop for axial flow through a TPMS tube.
+
+    The flow runs along the tube axis (z). The fluid sees an annular
+    cross-section between r_inner and r_outer set by the circumference
+    and wall counts. Assumes isothermal solid wall, sheet topology,
+    fully-developed flow.
+    """
+    from tpms.surfaces.registry import get_surface
+    from tpms.thermo import analyze_tube, get_fluid
+
+    try:
+        surface = get_surface(surface_type)
+        f = get_fluid(fluid)
+    except ValueError as e:
+        click.echo(f"Error: {e}", err=True)
+        sys.exit(1)
+
+    try:
+        res = analyze_tube(
+            surface=surface,
+            cell_size_mm=cell_size,
+            thickness_mm=thickness,
+            circumference_cells=circumference,
+            wall_cells=wall,
+            length_cells=length,
+            fluid=f,
+            mdot_kg_s=mdot,
+            t_in_C=t_in,
+            t_wall_C=t_wall,
+            offset=offset,
+        )
+    except ValueError as e:
+        click.echo(f"Error: {e}", err=True)
+        sys.exit(1)
+
+    click.echo(f"Surface:    {res.surface}  (sheet topology, tube)")
+    click.echo(f"Fluid:      {res.fluid}  (rho={f.rho:.1f} kg/m^3, "
+               f"cp={f.cp:.0f} J/kg.K, k={f.k:.4f} W/m.K, mu={f.mu:.3e} Pa.s)")
+    click.echo(f"Tube:       {res.cells[0]} circ x {res.cells[1]} wall x "
+               f"{res.cells[2]} long  @ {res.cell_size_mm} mm,  "
+               f"thickness={res.thickness_mm} mm")
+    click.echo(f"Radii:      r_inner={res.r_inner_mm:.2f} mm  "
+               f"r_outer={res.r_outer_mm:.2f} mm  "
+               f"length={res.flow_length_mm:.1f} mm")
+    click.echo()
+    click.echo(f"Geometry (cylindrical, r-weighted)")
+    click.echo(f"  porosity            {res.geometry.porosity:.3f}")
+    click.echo(f"  specific area       {res.geometry.specific_area:.4f} 1/mm")
+    click.echo(f"  hydraulic diameter  {res.geometry.hydraulic_diameter:.3f} mm")
+    click.echo(f"  cross-section       {res.cross_section_mm2:.1f} mm^2 (annulus)")
+    click.echo(f"  wetted area         {res.wetted_area_mm2:.0f} mm^2")
+    click.echo()
+    click.echo(f"Flow")
+    click.echo(f"  superficial vel.    {res.superficial_velocity_m_s:.4f} m/s")
+    click.echo(f"  Reynolds            {res.reynolds:.0f}")
+    click.echo(f"  Prandtl             {res.prandtl:.2f}")
+    click.echo()
+    click.echo(f"Correlation: {res.correlation_source}")
+    if res.correlation_notes:
+        click.echo(f"  {res.correlation_notes}")
+    click.echo(f"  Nusselt             {res.nusselt:.2f}")
+    click.echo(f"  friction factor     {res.friction_factor:.4f}")
+    click.echo(f"  h                   {res.heat_transfer_coefficient_W_m2K:.0f} W/m^2.K")
+    click.echo()
+    click.echo(f"Energy balance (isothermal wall T_w={res.t_wall_C} C)")
+    click.echo(f"  NTU                 {res.ntu:.3f}")
+    click.echo(f"  T_in                {res.t_in_C:.2f} C")
+    click.echo(f"  T_out               {res.t_out_C:.2f} C")
+    click.echo(f"  LMTD                {res.lmtd_K:.2f} K")
+    click.echo(f"  heat duty           {res.heat_duty_W:.1f} W")
+    click.echo()
+    click.echo(f"Pressure drop         {res.pressure_drop_Pa:.1f} Pa")
