@@ -12,6 +12,9 @@ pip install -e .
 python -m tpms list-surfaces
 python -m tpms generate-mesh gyroid -o out.obj --cells 2 2 2 --grid-res 60
 python -m tpms generate-tube gyroid -o tube.obj --circumference 6 --length 2 --thickness 1.0
+python -m tpms generate-surface gyroid -o cell.step --layout-res 8 --samples 6
+python -m tpms generate-surface gyroid -o solid.step --thickness 1.0   # closed solid body
+python -m tpms generate-surface-tube gyroid -o tube.step --circumference 6 --length 2
 python -m tpms gui          # or: python -m tpms.gui
 
 # Tests (pure Python; no OCC/conda)
@@ -41,6 +44,17 @@ When thickening, the grid is padded by `pad=2` extra cells in non-periodic direc
 
 **`tpms/export/obj.py`** — writes quad-mesh OBJ (face indices are 1-based per the OBJ spec).
 
+**`tpms/parametric/`** — native B-spline surface pipeline (`generate-surface` / `generate-surface-tube` → STEP, zero-thickness):
+- `patches.py` `_fit` builds a coarse dual-contour quad layout on the *fully periodic* parameter torus (no boundary, no trimming; per-axis span = cells × period), Newton-projects layout vertices and samples onto the isosurface **in parameter space**, then realizes geometry per *instance* in model space through a mapping: `FlatMap` (identity; `fit_patch_complex`, supports multi-cell blocks) or `TubeMap` (cylindrical wrap, x → θ arc length at r_inner; `fit_patch_complex_tube`). An instance is a (layout entity, lattice shift) pair; `reduce_shift` drops shifts that map to identity (full tube turns), which is what makes the θ wrap genuinely closed with shared edges.
+- One untrimmed bicubic patch per quad (Coons-seeded interior samples, projected, mapped, tensor-interpolated). Patch boundary control rows are overwritten with the shared edge-instance curves, so adjacent patches are watertight bitwise — never re-fit boundaries per patch.
+- Quad winding is normalized in model space so all normals point toward F > 0 (the raw per-axis dual-contour emit orderings are not consistently handed, and the tube map is orientation-reversing).
+- Seam edges (instances used by one patch) are the open boundary: flat blocks tile under lattice translation; tubes stack axially (proved by OCC sewing at 1e-6). Separately generated annuli do NOT knit radially — matching radii would need a non-integer circumference count; use thickness_cells/--wall instead.
+- Thickened solids (`thickness > 0`, domain units; CLI flag in mm): the SAME layout is realized twice on the offset level sets f = offset ± c (c from `_estimate_thickness_offset`, shared with the mesh pipeline), sheet B is orientation-flipped (transpose ctrl, sides remap [3,2,1,0] with negated fwd flags), and every seam edge gets an exactly-ruled wall patch between the paired seam curves. Wall/vertical-edge control points come from the Greville-abscissae blend (linear precision ⇒ the ruling lies exactly in the shared bicubic space — no solving, bitwise-shared boundaries). The merged complex is closed (every edge used twice) and `write_step` auto-detects that and emits CLOSED_SHELL + MANIFOLD_SOLID_BREP (one per connected component) under ADVANCED_BREP_SHAPE_REPRESENTATION — CAD imports a solid body directly.
+- `bspline.py` is a minimal pure-numpy Cox–de Boor implementation. The interpolation knot vector must stay symmetric under t → 1−t (reversal-exactness of shared curves depends on it).
+- `mapping.py` holds the maps plus `FlatField`/`TubeField` (implicit function + chain-rule gradient in Cartesian model space, used for winding checks and `deviation_stats`).
+
+**`tpms/export/step.py`** — pure-Python STEP AP214 writer (ISO 10303-21 text, no OCC). Emits one shared `EDGE_CURVE`/`VERTEX_POINT` per topological entity so CAD imports a single connected shell; edge instances are keyed by (edge id, lattice shift) to duplicate only seam edges. Verified against OpenCascade (`BRepCheck_Analyzer` valid, free bounds = seam edges only). No pcurves are written — importers heal them.
+
 **`tpms/gui/`** — tkinter UI:
 - `app.py` `TPMSApp` is the controller; `panels.py` holds `MeshPanel`/`TubePanel` mode-specific widgets; common params (grid res, cell size, offset, thickness) live on the main window.
 - `worker.py` `MeshWorker` runs dual contouring on a daemon thread and posts back through `root.after()` polling — never call mesh routines from the Tk thread.
@@ -48,4 +62,4 @@ When thickening, the grid is padded by `pad=2` extra cells in non-periodic direc
 
 ## Removed / do not reintroduce
 
-The pre-dual-contouring pipeline (NURBS fitting, pythonocc-core, STEP export) has been deleted. Do not add `tpms/fitting/`, `tpms/geometry/`, `tpms/export/step.py`, or any pythonocc-core dependency. Everything stays pure Python.
+The pre-dual-contouring pipeline (NURBS *fitting* via pythonocc-core) has been deleted. Do not add `tpms/fitting/`, `tpms/geometry/`, or any pythonocc-core dependency. Everything stays pure Python. (The current `tpms/export/step.py` is a new pure-Python Part-21 writer used by the parametric pipeline — it is sanctioned and unrelated to the deleted OCC-based exporter.)

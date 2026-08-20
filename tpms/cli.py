@@ -201,6 +201,196 @@ def generate_mesh(surface_type, output, grid_res, offset, cell_size, cells, thic
     click.echo(f"\nDone in {elapsed:.1f}s.")
 
 
+@cli.command("generate-surface")
+@click.argument("surface_type")
+@click.option("-o", "--output", required=True,
+              help="Output STEP file path (.step).")
+@click.option("--layout-res", default=8, show_default=True,
+              help="Coarse patch layout cells per axis (controls patch count).")
+@click.option("--samples", default=6, show_default=True,
+              help="Interpolation samples per patch edge (>= 4, controls accuracy).")
+@click.option("--cell-size", default=10.0, show_default=True,
+              help="Unit cell size in mm.")
+@click.option("--offset", default=0.0, show_default=True,
+              help="Isosurface offset value.")
+@click.option(
+    "--cells", nargs=3, type=int, default=(1, 1, 1), show_default=True,
+    help="Number of unit cells along X Y Z.",
+)
+@click.option("--thickness", default=0.0, show_default=True,
+              help="Shell thickness in mm (0 = zero-thickness surface, "
+                   "> 0 = closed solid body).")
+@click.option("--preview-obj", default=None,
+              help="Also write a tessellated OBJ preview of the patches.")
+def generate_surface(surface_type, output, layout_res, samples, cell_size,
+                     offset, cells, thickness, preview_obj):
+    """Generate a native B-spline surface block and export as STEP.
+
+    Fits a watertight complex of untrimmed bicubic B-spline patches to a
+    TPMS block. Neighboring patches share boundary curves exactly — no
+    trimming, no gaps. The block tiles seamlessly: copies translated by
+    the block size connect edge-to-edge.
+
+    With --thickness > 0 the two offset sheets are closed by ruled seam
+    walls and exported as a solid body — no thickening needed in CAD.
+
+    SURFACE_TYPE is the name of the TPMS (e.g. gyroid, schwarz-p).
+    """
+    t0 = time.time()
+
+    try:
+        surface = get_surface(surface_type)
+    except ValueError as e:
+        click.echo(f"Error: {e}", err=True)
+        sys.exit(1)
+
+    from tpms.parametric.mapping import FlatField
+    from tpms.parametric.patches import fit_patch_complex
+
+    period = surface.period
+    scale = cell_size / period
+    thickness_domain = thickness * period / cell_size if thickness > 0 else 0.0
+
+    click.echo(f"Surface:    {surface.name} ({surface.description})")
+    click.echo(f"Cell size:  {cell_size} mm")
+    click.echo(f"Cells:      {cells[0]} x {cells[1]} x {cells[2]}")
+    click.echo(f"Layout:     {layout_res} cells per axis per unit cell")
+    click.echo(f"Samples:    {samples} per patch edge")
+    click.echo(f"Offset:     {offset}")
+    if thickness > 0:
+        click.echo(f"Thickness:  {thickness} mm "
+                   f"(domain: {thickness_domain:.4f})")
+    click.echo()
+
+    click.echo("Fitting B-spline patches...")
+    try:
+        pc = fit_patch_complex(surface, layout_res=layout_res,
+                               samples=samples, offset=offset,
+                               cells=tuple(cells),
+                               thickness=thickness_domain)
+    except ValueError as e:
+        click.echo(f"Error: {e}", err=True)
+        sys.exit(1)
+
+    _report_and_export(pc, FlatField(surface, offset), surface.name,
+                       output, scale, preview_obj)
+    click.echo(f"\nDone in {time.time() - t0:.1f}s.")
+
+
+@cli.command("generate-surface-tube")
+@click.argument("surface_type")
+@click.option("-o", "--output", required=True,
+              help="Output STEP file path (.step).")
+@click.option("--circumference", default=6, show_default=True,
+              help="Unit cells around the tube circumference.")
+@click.option("--wall", default=1, show_default=True,
+              help="Unit cells through the tube wall (radial).")
+@click.option("--length", default=1, show_default=True,
+              help="Unit cells along the tube axis.")
+@click.option("--layout-res", default=8, show_default=True,
+              help="Coarse patch layout cells per axis per unit cell.")
+@click.option("--samples", default=6, show_default=True,
+              help="Interpolation samples per patch edge (>= 4).")
+@click.option("--cell-size", default=10.0, show_default=True,
+              help="Unit cell size in mm.")
+@click.option("--offset", default=0.0, show_default=True,
+              help="Isosurface offset value.")
+@click.option("--thickness", default=0.0, show_default=True,
+              help="Shell thickness in mm (0 = zero-thickness surface, "
+                   "> 0 = closed solid body).")
+@click.option("--preview-obj", default=None,
+              help="Also write a tessellated OBJ preview of the patches.")
+def generate_surface_tube(surface_type, output, circumference, wall, length,
+                          layout_res, samples, cell_size, offset, thickness,
+                          preview_obj):
+    """Generate a native B-spline tube surface and export as STEP.
+
+    Wraps the TPMS around a cylinder (same mapping as generate-tube) and
+    fits watertight untrimmed B-spline patches. The wrap direction is
+    closed — no seam. The free boundary is the wavy seam at the inner and
+    outer radius and the tube ends; axial copies stack watertight. Use
+    --wall for thicker walls (radial cells share one mapping).
+
+    With --thickness > 0 the two offset sheets are closed by ruled seam
+    walls and exported as a solid body — no thickening needed in CAD.
+
+    SURFACE_TYPE is the name of the TPMS (e.g. gyroid, schwarz-p).
+    """
+    t0 = time.time()
+
+    try:
+        surface = get_surface(surface_type)
+    except ValueError as e:
+        click.echo(f"Error: {e}", err=True)
+        sys.exit(1)
+
+    from tpms.parametric.mapping import TubeField
+    from tpms.parametric.patches import fit_patch_complex_tube
+
+    period = surface.period
+    scale = cell_size / period
+    r_inner = circumference * period / (2 * 3.141592653589793)
+    thickness_domain = thickness * period / cell_size if thickness > 0 else 0.0
+
+    click.echo(f"Surface:       {surface.name} ({surface.description})")
+    click.echo(f"Cell size:     {cell_size} mm")
+    click.echo(f"Circumference: {circumference} cells")
+    click.echo(f"Wall:          {wall} cells")
+    click.echo(f"Length:        {length} cells")
+    click.echo(f"Inner radius:  {r_inner * scale:.2f} mm")
+    click.echo(f"Outer radius:  {(r_inner + wall * period) * scale:.2f} mm")
+    click.echo(f"Layout:        {layout_res} cells per axis per unit cell")
+    click.echo(f"Samples:       {samples} per patch edge")
+    click.echo(f"Offset:        {offset}")
+    if thickness > 0:
+        click.echo(f"Thickness:     {thickness} mm "
+                   f"(domain: {thickness_domain:.4f})")
+    click.echo()
+
+    click.echo("Fitting B-spline patches...")
+    try:
+        pc = fit_patch_complex_tube(
+            surface, layout_res=layout_res, samples=samples, offset=offset,
+            circumference_cells=circumference, thickness_cells=wall,
+            length_cells=length, thickness=thickness_domain)
+    except ValueError as e:
+        click.echo(f"Error: {e}", err=True)
+        sys.exit(1)
+
+    _report_and_export(pc, TubeField(surface, r_inner, offset),
+                       f"{surface.name}_tube", output, scale, preview_obj)
+    click.echo(f"\nDone in {time.time() - t0:.1f}s.")
+
+
+def _report_and_export(pc, field, name, output, scale, preview_obj):
+    """Shared reporting + STEP/preview export for the surface commands."""
+    from tpms.parametric.patches import deviation_stats, tessellate
+    from tpms.export.step import write_step
+
+    dev_max, dev_mean = deviation_stats(pc, field)
+    click.echo(f"  {pc.n_patches} patches, {len(pc.edge_ctrl)} boundary curves")
+    click.echo(f"  deviation from implicit surface: "
+               f"max {dev_max * scale * 1000:.2f} um, "
+               f"mean {dev_mean * scale * 1000:.2f} um")
+
+    click.echo(f"Exporting STEP to {output}...")
+    info = write_step(pc, output, scale=scale, name=name)
+    if info["solids"]:
+        click.echo(f"  {info['solids']} closed solid body(ies): "
+                   f"{info['faces']} faces, {info['edges']} edges, "
+                   f"{info['vertices']} vertices")
+    else:
+        click.echo(f"  {info['faces']} faces, {info['edges']} edges "
+                   f"({info['seam_edges']} on the tiling seam), "
+                   f"{info['vertices']} vertices")
+
+    if preview_obj:
+        from tpms.export.obj import write_obj
+        v, f = tessellate(pc, res=6)
+        write_obj(v * scale, f, preview_obj)
+        click.echo(f"Preview OBJ written to {preview_obj}")
+
+
 @cli.command("gui")
 def gui_cmd():
     """Launch the interactive GUI (requires pyvista)."""

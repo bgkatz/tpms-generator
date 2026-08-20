@@ -1,7 +1,7 @@
 
 # TPMS Lattice Generator
 
-A Python tool for generating Triply Periodic Minimal Surface (TPMS) lattice structures and exports them as quad meshes (OBJ).  Lattices can fill rectangular volumes or wrapped cylindrical tubes. Includes both a CLI and an interactive GUI with 3D preview.  Meshes can be generated as either sheets or water-tight volumes, which can often be imported into most CAD programs and combined with parametric features.
+A Python tool for generating Triply Periodic Minimal Surface (TPMS) lattice structures and exports them as quad meshes (OBJ) or native B-spline surfaces (STEP).  Lattices can fill rectangular volumes or wrapped cylindrical tubes. Includes both a CLI and an interactive GUI with 3D preview.  Meshes can be generated as either sheets or water-tight volumes, which can often be imported into most CAD programs and combined with parametric features. The STEP surface export produces true untrimmed B-spline patches for clean, native CAD workflows.
 
 
 <img width="300"  alt="image" src="https://github.com/user-attachments/assets/dd612a86-e9d3-47cb-8f86-88af259d8b60" />
@@ -131,6 +131,69 @@ python -m tpms generate-tube [OPTIONS] SURFACE_TYPE
 
 The inner radius is derived from the circumference: `r_inner = circumference * cell_size / (2*pi)`. The theta direction maps to the TPMS x-coordinate, creating a seamless periodic wrap.
 
+### Generate a native CAD surface (STEP)
+
+The `generate-surface` command fits a watertight complex of **untrimmed bicubic B-spline patches** to one TPMS unit cell and exports it as STEP with shared topology — CAD programs import it as a single connected surface body, not a bag of loose faces. Unlike mesh import, the result is real geometry: it can be thickened, trimmed, and combined with parametric features.
+
+There is no trimming anywhere in the pipeline: the patch layout comes from coarse dual contouring on the *periodic* unit cell, and neighboring patches share their boundary curves exactly, so gaps and overlaps are impossible by construction.
+
+With `--thickness > 0` the two offset sheets `f = ±c` are fitted on the same patch layout and closed by exactly-ruled wall patches along the seams, producing a **closed solid body** (`MANIFOLD_SOLID_BREP`) — no thickening step needed in CAD.
+
+```bash
+# Gyroid unit cell as STEP (plus optional tessellated preview)
+python -m tpms generate-surface gyroid -o gyroid_cell.step
+
+# Finer patches / higher accuracy
+python -m tpms generate-surface gyroid -o gyroid_fine.step --layout-res 10 --samples 7
+
+# Closed solid body, 1 mm thick sheet
+python -m tpms generate-surface gyroid -o gyroid_solid.step --thickness 1.0
+```
+
+```
+python -m tpms generate-surface [OPTIONS] SURFACE_TYPE
+```
+
+| Option | Default | Description |
+|--------|---------|-------------|
+| `-o, --output` | *(required)* | Output STEP file path |
+| `--layout-res` | `8` | Coarse patch-layout cells per axis (controls patch count) |
+| `--samples` | `6` | Interpolation samples per patch edge (controls accuracy) |
+| `--cell-size` | `10.0` | Unit cell size in mm |
+| `--cells X Y Z` | `1 1 1` | Number of unit cells along each axis |
+| `--offset` | `0.0` | Isosurface offset value |
+| `--thickness` | `0.0` | Shell thickness in mm (0 = surface, > 0 = closed solid body) |
+| `--preview-obj` | *(none)* | Also write a tessellated OBJ preview |
+
+At the defaults, the gyroid cell is 312 patches with a maximum deviation of ~0.2 µm from the exact implicit surface (10 mm cell). The cell boundary is not a flat box cut — it is the set of seam curves where the periodic surface crosses the cell boundary. Opposite sides are exact translates of each other, so copies of the cell patterned at the cell spacing connect edge-to-edge watertight (knit/stitch them in CAD after patterning).
+
+### Generate a native CAD tube surface (STEP)
+
+The `generate-surface-tube` command wraps the TPMS around a cylinder (same mapping as `generate-tube`) and fits the same kind of watertight untrimmed B-spline patch complex. The wrap direction is genuinely **closed** — patches crossing θ = 0 share their boundary curves, so there is no seam around the tube. The free boundary is the wavy seam at the inner/outer radius and the tube ends. Copies translated by the tube length stack watertight (verified by sewing in OpenCascade at 1e-6 mm). For a thicker wall use `--wall N` — radial cells share one mapping; separately generated annuli do *not* knit radially.
+
+```bash
+python -m tpms generate-surface-tube gyroid -o tube.step --circumference 6 --length 2
+```
+
+```
+python -m tpms generate-surface-tube [OPTIONS] SURFACE_TYPE
+```
+
+| Option | Default | Description |
+|--------|---------|-------------|
+| `-o, --output` | *(required)* | Output STEP file path |
+| `--circumference` | `6` | Unit cells around the tube (theta, closed) |
+| `--wall` | `1` | Unit cells through the tube wall (radial) |
+| `--length` | `1` | Unit cells along the tube axis (z) |
+| `--layout-res` | `8` | Coarse patch-layout cells per axis per unit cell |
+| `--samples` | `6` | Interpolation samples per patch edge |
+| `--cell-size` | `10.0` | Unit cell size in mm |
+| `--offset` | `0.0` | Isosurface offset value |
+| `--thickness` | `0.0` | Shell thickness in mm (0 = surface, > 0 = closed solid body) |
+| `--preview-obj` | *(none)* | Also write a tessellated OBJ preview |
+
+`--thickness` works the same as for the flat block: the tube exports as a closed solid body. Axially stacked copies of a solid tube have coincident end walls and merge cleanly with a boolean union.
+
 ### Thermal-hydraulic analysis
 
 Estimate fluid outlet temperature, heat duty, and pressure drop for a fluid flowing through a TPMS lattice with **isothermal walls** (the solid is held at a fixed `T_wall`). The model uses published Nu/f correlations and the closed-form `(T_w - T_out)/(T_w - T_in) = exp(-NTU)` energy balance.
@@ -212,7 +275,7 @@ Tube porosity is computed by r-weighted voxel integration in cylindrical coordin
 tpms/
 ├── __init__.py
 ├── __main__.py              # python -m tpms entry point
-├── cli.py                   # Click CLI (generate-mesh, generate-tube, list-surfaces, gui, thermal-analysis[-tube])
+├── cli.py                   # Click CLI (generate-mesh, generate-tube, generate-surface, list-surfaces, gui, thermal-analysis[-tube])
 ├── gui/
 │   ├── __init__.py          # launch_gui() entry point
 │   ├── __main__.py          # python -m tpms.gui entry point
@@ -233,8 +296,13 @@ tpms/
 │   └── registry.py          # Name -> class lookup
 ├── meshing/
 │   └── dual_contour.py      # Dual contouring -> quad mesh
+├── parametric/
+│   ├── bspline.py           # Clamped B-spline basis + interpolation
+│   ├── mapping.py           # Flat / cylindrical mappings + Cartesian fields
+│   └── patches.py           # Watertight B-spline patch complex fitting
 ├── export/
-│   └── obj.py               # OBJ writer (quad mesh)
+│   ├── obj.py               # OBJ writer (quad mesh)
+│   └── step.py              # Pure-Python STEP AP214 writer (B-spline shell)
 ├── thermo/
 │   ├── geometry.py          # Porosity, specific area, hydraulic diameter
 │   ├── fluids.py            # Fluid property table (water, air)
@@ -245,6 +313,7 @@ tpms/
 └── tests/
     ├── test_surfaces.py     # Implicit functions + gradient validation
     ├── test_dual_contour.py # Dual contouring mesh tests
+    ├── test_parametric.py   # B-spline patch fitting + STEP export
     ├── test_thermo.py       # Thermal-hydraulic analysis
     └── test_cli.py          # CLI interface
 ```

@@ -1,3 +1,5 @@
 /.claude
 /scratch
 *.obj
+tube.step
+*.step
