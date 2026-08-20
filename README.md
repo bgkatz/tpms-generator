@@ -1,6 +1,14 @@
+
 # TPMS Lattice Generator
 
-A Python tool that generates **Triply Periodic Minimal Surface (TPMS)** lattice structures and exports them as **quad meshes (OBJ)** via dual contouring, including cylindrical tube lattices. Includes both a CLI and an interactive GUI with 3D preview.
+A Python tool for generating Triply Periodic Minimal Surface (TPMS) lattice structures and exports them as quad meshes (OBJ).  Lattices can fill rectangular volumes or wrapped cylindrical tubes. Includes both a CLI and an interactive GUI with 3D preview.  Meshes can be generated as either sheets or water-tight volumes, which can often be imported into most CAD programs and combined with parametric features.
+
+
+<img width="300"  alt="image" src="https://github.com/user-attachments/assets/dd612a86-e9d3-47cb-8f86-88af259d8b60" />
+
+<img width="400" alt="image" src="https://github.com/user-attachments/assets/a3ce7dec-2ca1-4d6e-b3ca-83a570bf810c"/>
+
+<img width="300"  alt="wrapped_gyroid" src="https://github.com/user-attachments/assets/99765e8c-05dd-4ff1-8e6f-e89ab6380e99" />
 
 ## Supported TPMS Types
 
