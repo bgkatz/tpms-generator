@@ -1,10 +1,21 @@
 """Pure-Python STEP (AP214) writer for B-spline patch complexes.
 
-Writes an open shell of untrimmed B_SPLINE_SURFACE_WITH_KNOTS faces with
-genuinely shared topology: one EDGE_CURVE / VERTEX_POINT entity per edge /
-vertex instance of the PatchComplex, referenced by both neighboring faces,
-so CAD imports a connected watertight shell rather than a bag of loose
-faces.
+Writes untrimmed B_SPLINE_SURFACE_WITH_KNOTS faces with genuinely shared
+topology: one EDGE_CURVE / VERTEX_POINT entity per edge / vertex instance
+of the PatchComplex, referenced by both neighboring faces, so CAD imports
+a connected watertight shell (open complexes) or solid body (closed
+complexes) rather than a bag of loose faces.
+
+File-size measures (lattice exports get big):
+- CARTESIAN_POINT entities are interned: shared boundary control points are
+  bitwise identical across curves and faces, so they format to identical
+  text and collapse into one referenced entity.
+- Exactly-ruled wall patches (pc.ruled_v) are written as degree (3, 1)
+  surfaces with two control columns, and straight vertical edges
+  (pc.linear_edges) as two-point degree-1 curves — identical geometry,
+  far fewer points.
+- Coordinates default to 12 significant digits (~1e-10 mm on lattice-scale
+  parts, four orders below the declared 1e-6 tolerance).
 
 No pythonocc / OpenCascade involved — plain ISO 10303-21 text.
 """
@@ -12,9 +23,9 @@ No pythonocc / OpenCascade involved — plain ISO 10303-21 text.
 from datetime import datetime, timezone
 
 
-def _real(x):
+def _real_fmt(x, prec):
     """Format a float as a STEP real (must contain '.' or a '.' before E)."""
-    s = f"{float(x):.15G}"
+    s = f"{float(x):.{prec}G}"
     if "E" in s:
         mant, exp = s.split("E")
         if "." not in mant:
@@ -25,21 +36,25 @@ def _real(x):
     return s
 
 
-def _pt(p):
-    return f"({_real(p[0])},{_real(p[1])},{_real(p[2])})"
-
-
 class _StepData:
-    """Accumulates numbered entities for the DATA section."""
+    """Accumulates numbered entities; interns CARTESIAN_POINTs by text."""
 
     def __init__(self):
         self.lines = []
         self.count = 0
+        self._points = {}
 
     def add(self, body):
         self.count += 1
         self.lines.append(f"#{self.count}={body};")
         return self.count
+
+    def point(self, triplet_text):
+        pid = self._points.get(triplet_text)
+        if pid is None:
+            pid = self.add(f"CARTESIAN_POINT('',{triplet_text})")
+            self._points[triplet_text] = pid
+        return pid
 
 
 def _knot_spec(knots):
@@ -55,25 +70,34 @@ def _knot_spec(knots):
     return uniq, mult
 
 
-def write_step(pc, filepath, scale=1.0, name="tpms"):
-    """Write a PatchComplex as a STEP AP214 surface model.
+def write_step(pc, filepath, scale=1.0, name="tpms", precision=12):
+    """Write a PatchComplex as a STEP AP214 surface or solid model.
 
     Parameters
     ----------
     pc : PatchComplex
-        Fitted patch complex (model space, domain units).
+        Fitted patch complex (model space, domain units). Closed complexes
+        (every edge used twice) export as solid bodies.
     filepath : str
         Output .step path.
     scale : float
         Multiplier from domain units to millimeters.
     name : str
         Product name embedded in the file.
+    precision : int
+        Significant digits for coordinates (default 12).
 
     Returns
     -------
-    dict with entity counts (faces, edges, vertices, seam_edges).
+    dict with entity counts (faces, edges, vertices, seam_edges, solids).
     """
     d = _StepData()
+
+    def _r(x):
+        return _real_fmt(x, precision)
+
+    def _pt(p):
+        return f"({_r(p[0])},{_r(p[1])},{_r(p[2])})"
 
     # --- Boilerplate: application context, units, placement -------------
     app_ctx = d.add(
@@ -109,23 +133,31 @@ def write_step(pc, filepath, scale=1.0, name="tpms"):
     placement = d.add(f"AXIS2_PLACEMENT_3D('',#{origin},#{zdir},#{xdir})")
 
     knots, mults = _knot_spec(pc.knots)
-    knots_str = "(" + ",".join(_real(k) for k in knots) + ")"
-    mults_str = "(" + ",".join(str(m) for m in mults) + ")"
+    cub_knots = "(" + ",".join(_r(k) for k in knots) + ")"
+    cub_mults = "(" + ",".join(str(m) for m in mults) + ")"
+    lin_knots = "(0.,1.)"
+    lin_mults = "(2,2)"
+
+    linear_edges = pc.linear_edges
+    ruled_v = pc.ruled_v
 
     # --- Shared topology: vertex points and edge curves -------------------
     vertex_ids = []
     for p in pc.vert_pos * scale:
-        cp = d.add(f"CARTESIAN_POINT('',{_pt(p)})")
-        vertex_ids.append(d.add(f"VERTEX_POINT('',#{cp})"))
+        vertex_ids.append(d.add(f"VERTEX_POINT('',#{d.point(_pt(p))})"))
 
     edge_ids = []
     for e in range(len(pc.edge_ctrl)):
         ctrl = pc.edge_ctrl[e] * scale
-        cp_ids = [d.add(f"CARTESIAN_POINT('',{_pt(p)})") for p in ctrl]
-        pts = "(" + ",".join(f"#{i}" for i in cp_ids) + ")"
+        if linear_edges is not None and linear_edges[e]:
+            ctrl = ctrl[[0, -1]]
+            degree, e_mults, e_knots = 1, lin_mults, lin_knots
+        else:
+            degree, e_mults, e_knots = pc.degree, cub_mults, cub_knots
+        pts = "(" + ",".join(f"#{d.point(_pt(p))}" for p in ctrl) + ")"
         curve = d.add(
-            f"B_SPLINE_CURVE_WITH_KNOTS('',{pc.degree},{pts},.UNSPECIFIED.,"
-            f".F.,.F.,{mults_str},{knots_str},.UNSPECIFIED.)")
+            f"B_SPLINE_CURVE_WITH_KNOTS('',{degree},{pts},.UNSPECIFIED.,"
+            f".F.,.F.,{e_mults},{e_knots},.UNSPECIFIED.)")
         va, vb = pc.edge_verts[e]
         edge_ids.append(d.add(
             f"EDGE_CURVE('',#{vertex_ids[va]},#{vertex_ids[vb]},"
@@ -135,15 +167,19 @@ def write_step(pc, filepath, scale=1.0, name="tpms"):
     face_ids = []
     for q in range(pc.n_patches):
         ctrl = pc.patch_ctrl[q] * scale
-        m = ctrl.shape[0]
-        cp_ids = [[d.add(f"CARTESIAN_POINT('',{_pt(ctrl[i, j])})")
-                   for j in range(m)] for i in range(m)]
+        if ruled_v is not None and ruled_v[q]:
+            # Exactly ruled in v: two control columns, degree (3, 1)
+            ctrl = ctrl[:, [0, -1]]
+            v_degree, v_mults, v_knots = 1, lin_mults, lin_knots
+        else:
+            v_degree, v_mults, v_knots = pc.degree, cub_mults, cub_knots
         rows = ",".join(
-            "(" + ",".join(f"#{cp}" for cp in row) + ")" for row in cp_ids)
+            "(" + ",".join(f"#{d.point(_pt(p))}" for p in row) + ")"
+            for row in ctrl)
         surf = d.add(
-            f"B_SPLINE_SURFACE_WITH_KNOTS('',{pc.degree},{pc.degree},"
+            f"B_SPLINE_SURFACE_WITH_KNOTS('',{pc.degree},{v_degree},"
             f"({rows}),.UNSPECIFIED.,.F.,.F.,.F.,"
-            f"{mults_str},{mults_str},{knots_str},{knots_str},.UNSPECIFIED.)")
+            f"{cub_mults},{v_mults},{cub_knots},{v_knots},.UNSPECIFIED.)")
 
         oriented = []
         for s in range(4):

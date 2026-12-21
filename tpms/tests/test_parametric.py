@@ -398,6 +398,31 @@ def test_step_export_solid(tmp_path, pc_solid):
     assert referenced <= defined
 
 
+def test_step_solid_compact(tmp_path, pc_solid):
+    """Walls write as degree (3,1) surfaces, verticals as degree-1 curves,
+    and cartesian points are interned (no duplicate coordinates)."""
+    path = tmp_path / "solid.step"
+    write_step(pc_solid, str(path), scale=10.0 / (2 * np.pi))
+    text = path.read_text()
+
+    n_walls = int(pc_solid.ruled_v.sum())
+    n_vertical = int(pc_solid.linear_edges.sum())
+    assert n_walls > 0 and n_vertical > 0
+    assert text.count("B_SPLINE_SURFACE_WITH_KNOTS('',3,1,") == n_walls
+    assert text.count("B_SPLINE_CURVE_WITH_KNOTS('',1,") == n_vertical
+
+    coords = re.findall(r"CARTESIAN_POINT\('',(\([^)]*\))\)", text)
+    assert len(coords) == len(set(coords))
+
+
+def test_step_precision_shrinks_file(tmp_path, pc_solid):
+    p12 = tmp_path / "p12.step"
+    p9 = tmp_path / "p9.step"
+    write_step(pc_solid, str(p12), scale=10.0 / (2 * np.pi), precision=12)
+    write_step(pc_solid, str(p9), scale=10.0 / (2 * np.pi), precision=9)
+    assert p9.stat().st_size < p12.stat().st_size
+
+
 def test_step_reals_are_valid(tmp_path, pc):
     """STEP reals must contain a decimal point (also before any exponent)."""
     path = tmp_path / "g.step"

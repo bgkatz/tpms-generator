@@ -103,6 +103,8 @@ class PatchComplex:
     spans: np.ndarray = None     # (3,) parameter-domain span per axis
     iso_offset: float = None     # implicit offset c of the sheet pair (solids)
     sheet_deviation: tuple = None  # (max, mean) fit deviation of the sheets
+    ruled_v: np.ndarray = None   # (Q,) bool: patch is exactly linear in v
+    linear_edges: np.ndarray = None  # (Ei,) bool: edge is exactly straight
 
     @property
     def n_patches(self):
@@ -548,6 +550,13 @@ def _merge_solid(layout, sheet_a, sheet_b, knots, degree):
         [qa_fwd, qb_fwd, np.array(wall_fwd, dtype=bool)])
     patch_ctrl = np.concatenate([pa_ctrl, pb_flipped, np.array(wall_ctrl)])
 
+    # Walls are exactly ruled (linear in v) and vertical edges exactly
+    # straight — the STEP writer exploits this to emit them compactly.
+    ruled_v = np.zeros(len(patch_ctrl), dtype=bool)
+    ruled_v[len(pa_ctrl) + len(pb_flipped):] = True
+    linear_edges = np.zeros(len(edge_ctrl), dtype=bool)
+    linear_edges[2 * Ei:] = True
+
     pc = PatchComplex(
         degree=degree,
         knots=knots,
@@ -558,6 +567,8 @@ def _merge_solid(layout, sheet_a, sheet_b, knots, degree):
         quad_edge_fwd=quad_edge_fwd,
         patch_ctrl=patch_ctrl,
         spans=layout.spans,
+        ruled_v=ruled_v,
+        linear_edges=linear_edges,
     )
     if not pc.is_closed:
         raise ValueError("Internal error: thickened complex is not closed")

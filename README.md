@@ -163,6 +163,7 @@ python -m tpms generate-surface [OPTIONS] SURFACE_TYPE
 | `--cells X Y Z` | `1 1 1` | Number of unit cells along each axis |
 | `--offset` | `0.0` | Isosurface offset value |
 | `--thickness` | `0.0` | Shell thickness in mm (0 = surface, > 0 = closed solid body) |
+| `--precision` | `12` | Significant digits for STEP coordinates |
 | `--preview-obj` | *(none)* | Also write a tessellated OBJ preview |
 
 At the defaults, the gyroid cell is 312 patches with a maximum deviation of ~0.2 µm from the exact implicit surface (10 mm cell). The cell boundary is not a flat box cut — it is the set of seam curves where the periodic surface crosses the cell boundary. Opposite sides are exact translates of each other, so copies of the cell patterned at the cell spacing connect edge-to-edge watertight (knit/stitch them in CAD after patterning).
@@ -190,9 +191,12 @@ python -m tpms generate-surface-tube [OPTIONS] SURFACE_TYPE
 | `--cell-size` | `10.0` | Unit cell size in mm |
 | `--offset` | `0.0` | Isosurface offset value |
 | `--thickness` | `0.0` | Shell thickness in mm (0 = surface, > 0 = closed solid body) |
+| `--precision` | `12` | Significant digits for STEP coordinates |
 | `--preview-obj` | *(none)* | Also write a tessellated OBJ preview |
 
 `--thickness` works the same as for the flat block: the tube exports as a closed solid body. Axially stacked copies of a solid tube have coincident end walls and merge cleanly with a boolean union.
+
+**File size.** STEP is a verbose text format and large lattices produce large files; the writer already interns shared points, writes the ruled seam walls compactly, and defaults to 12 significant digits. To shrink further, in order of effectiveness: lower `--layout-res` (patch count scales with its square — at small cell sizes `--layout-res 6` still gives micron-level accuracy), lower `--samples` (4 = cubic Bézier patches), and lower `--precision` (9 is still three orders below the file's declared 1e-6 mm tolerance).
 
 ### Thermal-hydraulic analysis
 

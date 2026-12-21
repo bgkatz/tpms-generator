@@ -220,10 +220,13 @@ def generate_mesh(surface_type, output, grid_res, offset, cell_size, cells, thic
 @click.option("--thickness", default=0.0, show_default=True,
               help="Shell thickness in mm (0 = zero-thickness surface, "
                    "> 0 = closed solid body).")
+@click.option("--precision", default=12, show_default=True,
+              help="Significant digits for STEP coordinates (smaller = "
+                   "smaller file).")
 @click.option("--preview-obj", default=None,
               help="Also write a tessellated OBJ preview of the patches.")
 def generate_surface(surface_type, output, layout_res, samples, cell_size,
-                     offset, cells, thickness, preview_obj):
+                     offset, cells, thickness, precision, preview_obj):
     """Generate a native B-spline surface block and export as STEP.
 
     Fits a watertight complex of untrimmed bicubic B-spline patches to a
@@ -273,7 +276,7 @@ def generate_surface(surface_type, output, layout_res, samples, cell_size,
         sys.exit(1)
 
     _report_and_export(pc, FlatField(surface, offset), surface.name,
-                       output, scale, preview_obj)
+                       output, scale, preview_obj, precision)
     click.echo(f"\nDone in {time.time() - t0:.1f}s.")
 
 
@@ -298,11 +301,14 @@ def generate_surface(surface_type, output, layout_res, samples, cell_size,
 @click.option("--thickness", default=0.0, show_default=True,
               help="Shell thickness in mm (0 = zero-thickness surface, "
                    "> 0 = closed solid body).")
+@click.option("--precision", default=12, show_default=True,
+              help="Significant digits for STEP coordinates (smaller = "
+                   "smaller file).")
 @click.option("--preview-obj", default=None,
               help="Also write a tessellated OBJ preview of the patches.")
 def generate_surface_tube(surface_type, output, circumference, wall, length,
                           layout_res, samples, cell_size, offset, thickness,
-                          preview_obj):
+                          precision, preview_obj):
     """Generate a native B-spline tube surface and export as STEP.
 
     Wraps the TPMS around a cylinder (same mapping as generate-tube) and
@@ -358,12 +364,16 @@ def generate_surface_tube(surface_type, output, circumference, wall, length,
         sys.exit(1)
 
     _report_and_export(pc, TubeField(surface, r_inner, offset),
-                       f"{surface.name}_tube", output, scale, preview_obj)
+                       f"{surface.name}_tube", output, scale, preview_obj,
+                       precision)
     click.echo(f"\nDone in {time.time() - t0:.1f}s.")
 
 
-def _report_and_export(pc, field, name, output, scale, preview_obj):
+def _report_and_export(pc, field, name, output, scale, preview_obj,
+                       precision=12):
     """Shared reporting + STEP/preview export for the surface commands."""
+    import os
+
     from tpms.parametric.patches import deviation_stats, tessellate
     from tpms.export.step import write_step
 
@@ -374,7 +384,7 @@ def _report_and_export(pc, field, name, output, scale, preview_obj):
                f"mean {dev_mean * scale * 1000:.2f} um")
 
     click.echo(f"Exporting STEP to {output}...")
-    info = write_step(pc, output, scale=scale, name=name)
+    info = write_step(pc, output, scale=scale, name=name, precision=precision)
     if info["solids"]:
         click.echo(f"  {info['solids']} closed solid body(ies): "
                    f"{info['faces']} faces, {info['edges']} edges, "
@@ -383,6 +393,8 @@ def _report_and_export(pc, field, name, output, scale, preview_obj):
         click.echo(f"  {info['faces']} faces, {info['edges']} edges "
                    f"({info['seam_edges']} on the tiling seam), "
                    f"{info['vertices']} vertices")
+    size_mb = os.path.getsize(output) / 1e6
+    click.echo(f"  file size: {size_mb:.1f} MB")
 
     if preview_obj:
         from tpms.export.obj import write_obj
